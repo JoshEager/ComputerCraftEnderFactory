@@ -17,6 +17,36 @@ A node is a computer plus its transmitters. One computer with two transmitters h
 ports and can do two moves at once; two computers with one transmitter each are two
 nodes. Node ids are chosen by you and must be unique.
 
+## What lives on the computer
+
+`/rom` is the read-only CraftOS image: the built-in programs (`edit`, `wget`, `ls`) and
+the APIs in `/rom/apis` and `/rom/modules`. Nothing of yours goes there, and a shell
+sitting in a `/rom/...` directory cannot write files; `cd /` first. Your files go on
+the computer's own disk, rooted at `/`, which is where the shell starts.
+
+```
+/                             the computer's disk, writable (1 MB by default)
+├── rom/                      read-only CraftOS image; leave it alone
+├── startup.lua               = lua/bootstrap.lua, its CONFIG edited
+├── factory.lua               written by startup.lua at every boot from GET /lua/factory.lua
+└── node.lua                  = lua/farm_node.lua, its CONFIG edited
+```
+
+| Source in the repo | Served at | Landed on the computer as | Put there by |
+| --- | --- | --- | --- |
+| `lua/factory.lua` | `GET /lua/factory.lua` | `/factory.lua` | `startup.lua`, on every boot. Do not edit. |
+| `lua/bootstrap.lua` | `GET /lua/bootstrap.lua` | `/startup.lua` | you, once (step 1) |
+| `lua/farm_node.lua` | `GET /lua/farm_node.lua` | `/node.lua` | you, once (step 2) |
+
+Every computer gets the same three files; only the CONFIG values differ, and `id` has
+to be unique per computer or the server rejects the second node with `that transfer
+belongs to another node`. The names `node.lua` and `factory.lua` are not magic: they
+are `program` and `library` in `/startup.lua`'s CONFIG.
+
+A correct layout shows up in the boot output: `[bootstrap] library updated: factory.lua`
+means `/factory.lua` was fetched, and `[factory] node iron-farm online with 1 port(s)`
+means `/node.lua` loaded, found the library beside it, and reached the server.
+
 ## 1. Put bootstrap.lua on the computer as startup.lua
 
 The file to install is `lua/bootstrap.lua` from this repo. Easier than typing it out is
