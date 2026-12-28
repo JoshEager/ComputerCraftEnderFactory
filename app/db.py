@@ -105,6 +105,8 @@ def init_db(path: Path) -> None:
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        # Addresses are random now; the sequential allocator's counter row is dead weight.
+        conn.execute("DELETE FROM meta WHERE key = 'bin_seq'")
         conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1')")
     finally:
         conn.close()

@@ -121,6 +121,58 @@ def test_addresses_are_never_reused(env) -> None:
     assert after["password"] not in before
 
 
+def test_addresses_are_random_not_sequential(env) -> None:
+    """An address must not be guessable from another address, nor show its place in a
+    sequence. That rules out prefixes, counters and shared structure of any kind."""
+    settings, conn = env
+    grants = []
+    for i in range(20):
+        # a distinct item each time, settled, so every store has to allocate a fresh bin
+        kind = "fluid" if i % 3 == 0 else "item"
+        item = f"minecraft:test_{kind}_{i}"
+        with write_tx(conn):
+            grant = ledger.allocate_store(conn, settings, "n1", kind, item, 10, now=1000.0)
+            ledger.complete_transfer(
+                conn, settings, "n1", grant["transfer"], 10, [{"item": item, "amount": 10}], now=1001.0
+            )
+        grants.append(grant)
+
+    passwords = [g["password"] for g in grants]
+    assert len(set(passwords)) == len(passwords), "every address is fresh"
+    assert len(set((g["channel"], g["password"]) for g in grants)) == len(grants)
+
+    alphabet = set(ledger._PASSWORD_ALPHABET)
+    assert not alphabet & set("0Oo1lIL"), "no glyphs that look alike in the game font"
+    assert len(alphabet) ** ledger.PASSWORD_LENGTH >= 2**80, "at least 80 bits of address"
+    assert ledger.PASSWORD_LENGTH <= 16, "the mod caps a transmitter password at 16"
+
+    for password in passwords:
+        assert len(password) == ledger.PASSWORD_LENGTH
+        assert set(password) <= alphabet
+
+    # a prefix scheme shares a head, a counter shares a tail: neither survives this
+    assert len({p[:4] for p in passwords}) == len(passwords)
+    assert len({p[-4:] for p in passwords}) == len(passwords)
+    # channels are drawn too, not walked 1,2,3,...
+    assert [g["channel"] for g in grants] != [(i % 10) + 1 for i in range(len(grants))]
+
+
+def test_the_allocator_rejects_a_null_or_reused_password(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, conn = env
+    with write_tx(conn):
+        first = ledger.allocate_store(conn, settings, "n1", "item", IRON, 10, now=1000.0)
+        ledger.complete_transfer(
+            conn, settings, "n1", first["transfer"], 10, [{"item": IRON, "amount": 10}], now=1001.0
+        )
+    fresh = "F" * ledger.PASSWORD_LENGTH
+    draws = iter([settings.null_password, first["password"], fresh])
+    monkeypatch.setattr(ledger, "_random_password", lambda *a, **k: next(draws))
+
+    with write_tx(conn):
+        second = ledger.allocate_store(conn, settings, "n1", "item", "minecraft:dirt", 10, now=1002.0)
+    assert second["password"] == fresh, "the null address and the taken password were both skipped"
+
+
 def test_take_picks_the_bin_holding_the_most(env) -> None:
     settings, conn = env
     with write_tx(conn):

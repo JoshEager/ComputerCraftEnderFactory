@@ -77,14 +77,14 @@ class Settings:
             raise ConfigError("FACTORY_API_KEY must be at least 16 characters")
         if not 1 <= self.null_channel <= CHANNEL_COUNT:
             raise ConfigError(f"FACTORY_NULL_CHANNEL must be between 1 and {CHANNEL_COUNT}")
+        if not self.null_password:
+            raise ConfigError("FACTORY_NULL_PASSWORD must not be empty")
         if len(self.null_password) > MAX_PASSWORD_LENGTH:
             raise ConfigError(
                 f"FACTORY_NULL_PASSWORD must be at most {MAX_PASSWORD_LENGTH} characters"
             )
-        if self.null_password.startswith(("bi", "bf")):
-            # The allocator names bins "bi00012" / "bf00003"; the null address must be
-            # outside that space or a node idling would stroll into a real buffer.
-            raise ConfigError('FACTORY_NULL_PASSWORD must not start with "bi" or "bf"')
+        # Allocated passwords are random, so there is no prefix to keep the null address
+        # out of; the allocator rejects any draw that equals this password instead.
         if self.reservation_ttl <= 0:
             raise ConfigError("FACTORY_RESERVATION_TTL must be positive")
         if self.item_bin_capacity <= 0 or self.fluid_bin_capacity <= 0:

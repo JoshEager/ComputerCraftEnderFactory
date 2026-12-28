@@ -33,27 +33,52 @@ of channels between paired machines.
 | node | One ComputerCraft computer, identified by a name it chooses at boot. |
 | port | One ender transmitter attached to a node, of kind `item` or `fluid`. |
 | bin | An allocated `(channel, password)` plus one item type and a count. Bins are the ledger's unit of storage. |
-| address | The `(channel, password)` pair. Allocated by the server, never reused. |
+| address | The `(channel, password)` pair. Allocated at random by the server, never reused. |
 | transfer | A reservation: node X may move up to N of item I via bin B, until time T. |
 | audit | A node's report of what a bin really contains, usually because the server asked. |
 | null address | A fixed address that is never allocated. Every idle transmitter sits there. |
 
 ## Address allocation
 
-Passwords come from a counter: item bins are `bi00001`, `bi00002`, ..., fluid bins
-`bf00001`, .... The address table is the `bins` table in SQLite, and `UNIQUE (channel,
-password)` plus the counter guarantee a retired password is never handed out again.
-Channel cycles 1 to 10 round-robin as addresses are allocated. Channels are free (the
-buffer ignores which channel you dial as long as the password matches), so they are
-used purely as a human-visible shard: five bins on channel 1 gives you a hint in
-`/api/bins` and in the transmitter GUI.
+An allocated password is 14 characters drawn from `secrets` (the OS CSPRNG) over a
+55-character alphabet: the ASCII letters and digits minus the glyphs that read the same
+off a Minecraft sign (`0/O/o`, `1/l/I/L`). That is about 81 bits. The channel is drawn
+uniformly from 1 to 10 by the same generator. Nothing in an address echoes the bin's
+id, its kind, or the order bins were created, and two addresses share no structure at
+all: same length, same alphabet, no prefix, no counter, same space for item and fluid
+bins.
+
+The point is that an address is a capability. The mod does not ask who dials it: whoever
+puts a transmitter on the right channel and password reaches that buffer. So an address
+scheme with structure is a scheme that leaks. `bi00001`, `bi00002`, ... tells a player
+who has seen one factory address the prefix, and from there the rest of the factory is
+a counter away. Random addresses make an address that leaks worth exactly one bin, and
+not even a hint about which kind of contents that bin holds.
+
+The address table is the `bins` table in SQLite. `UNIQUE (channel, password)` plus a
+check before insert guarantee a password is never handed out twice, and the allocator
+rejects a draw that equals `FACTORY_NULL_PASSWORD`, which is why that setting no longer
+needs a special form. Retired addresses stay retired forever. Existing rows are never
+rewritten, so a database created under the old counter scheme still holds its
+`bi00001`-style addresses and they keep working; only addresses allocated from now on
+are random. To change the alphabet or the length, edit `_PASSWORD_ALPHABET` and
+`PASSWORD_LENGTH` in `app/ledger.py` (the mod caps a transmitter password at 16
+characters, so the length has to stay at or under that).
+
+A password is displayed exactly as the transmitter needs it, case included; the mod
+compares the two as plain strings. The limits of the scheme are physical: the address
+is on the transmitter block whenever a node is moving something, and anyone standing at
+the transmitter can read it off the GUI, so the secrecy is about players who never get
+that close to your base.
 
 Retiring a bin (`app.cli retire 7`) stops it being allocated or audited, and keeps its
 history. `app.cli activate 7` undoes that. Nothing is ever deleted.
 
 The null address (`FACTORY_NULL_CHANNEL`, `FACTORY_NULL_PASSWORD`, default `1`/`null`)
-is refused as a bin password by `Settings`: the allocator's passwords always start
-with `bi` or `bf`, so there is no overlap. Its purpose is the block-level problem that
+is a fixed address the allocator never hands out: it refuses a draw equal to that
+password. Unlike bin addresses it is public by design, so anything that lands there is
+assumed to be findable by anyone; nothing valuable should ever be pushed at an idle
+transmitter. Its purpose is the block-level problem that
 the address lives on the transmitter, not in the program: when the program is asleep,
 restarting, or crashed, the transmitter is still dialled to whatever it was left on,
 and a hopper above it is still pushing. Idling on the null address means those items

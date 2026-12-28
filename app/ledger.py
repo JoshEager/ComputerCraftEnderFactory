@@ -24,17 +24,24 @@ import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .config import MAX_PASSWORD_LENGTH, Settings
+from .config import CHANNEL_COUNT, MAX_PASSWORD_LENGTH, Settings
 
 ITEM = "item"
 FLUID = "fluid"
 TAKE = "take"
 STORE = "store"
 
-#: Prefixes for allocated bin passwords. The null address must stay outside this range;
-#: config.Settings enforces that.
-_ITEM_PREFIX = "bi"
-_FLUID_PREFIX = "bf"
+#: Alphabet for allocated passwords: letters and digits minus the shapes that read the
+#: same off a Minecraft sign (0/O/o, 1/l/I/L). 55 characters. Anything a player sees is
+#: still meant to be reproducible by an admin typing it into the transmitter GUI.
+_PASSWORD_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+#: Allocated passwords are all this long, so the address alone says nothing about what is
+#: in the bin or when it was made. 55^14 is about 2^80.9: unguessable, and uniform, which
+#: is the point. A scheme with structure (a prefix, a counter, anything shared between
+#: addresses) lets one stolen address be turned into the address of every other bin.
+PASSWORD_LENGTH = 14
+assert PASSWORD_LENGTH <= MAX_PASSWORD_LENGTH, "the mod caps a transmitter password at 16"
 
 _MAX_ITEM_ID = 128
 
@@ -259,28 +266,35 @@ def claim_audits(
 # ------------------------------------------------------------------------- allocation
 
 
-def _next_address(conn: sqlite3.Connection, kind: str, now: float) -> tuple[int, int, str]:
-    """Allocate a fresh (channel, password). Never reuses a password."""
-    row = conn.execute("SELECT value FROM meta WHERE key = 'bin_seq'").fetchone()
-    seq = int(row["value"]) if row else 0
-    prefix = _ITEM_PREFIX if kind == ITEM else _FLUID_PREFIX
+def _random_password(length: int = PASSWORD_LENGTH) -> str:
+    """A fresh password from the OS CSPRNG, uniform over the alphabet."""
+    return "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(length))
 
-    while True:
-        seq += 1
-        password = f"{prefix}{seq:05d}"
-        if len(password) > MAX_PASSWORD_LENGTH:  # pragma: no cover - 10^5 bins would be absurd
-            raise LedgerError("bin sequence exhausted")
-        channel = (seq - 1) % 10 + 1
-        clash = conn.execute(
-            "SELECT 1 FROM bins WHERE password = ?", (password,)
-        ).fetchone()
+
+def _next_address(
+    conn: sqlite3.Connection, settings: Settings, kind: str, now: float
+) -> tuple[int, int, str]:
+    """Allocate a fresh (channel, password). Never reuses a password.
+
+    Both halves are random: the channel uniformly from 1..10 and the password from
+    `_PASSWORD_ALPHABET` at length `PASSWORD_LENGTH`. Nothing is derived from the bin's
+    id, its kind, or the order bins were made, so two addresses have nothing in common
+    and a player who learns one learns nothing about any other. Item and fluid bins share
+    the space on purpose: the address does not say what a bin holds either.
+
+    Collisions and the null address are rejected by a check, not left to probability.
+    """
+    for _ in range(100):
+        channel = secrets.randbelow(CHANNEL_COUNT) + 1
+        password = _random_password()
+        if password == settings.null_password:
+            continue
+        clash = conn.execute("SELECT 1 FROM bins WHERE password = ?", (password,)).fetchone()
         if clash is None:
             break
+    else:  # pragma: no cover - 100 draws at 80 bits will not collide
+        raise LedgerError("could not allocate a unique address")
 
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES ('bin_seq', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (str(seq),),
-    )
     cur = conn.execute(
         "INSERT INTO bins(kind, channel, password, state, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)",
         (kind, channel, password, now, now),
@@ -408,7 +422,7 @@ def allocate_store(
         with_room.sort(key=lambda pair: (-pair[0]["mine"], pair[0]["id"]))
         chosen = with_room[0]
     else:
-        bin_id, channel, password = _next_address(conn, kind, now)
+        bin_id, channel, password = _next_address(conn, settings, kind, now)
         row = conn.execute("SELECT id, channel, password FROM bins WHERE id = ?", (bin_id,)).fetchone()
         chosen = (row, capacity)
 

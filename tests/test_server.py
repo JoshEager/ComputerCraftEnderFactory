@@ -112,7 +112,7 @@ def test_store_allocates_a_bin_and_take_finds_it_again(client: TestClient) -> No
     first = store(client, IRON, 200)
     grant = first["grant"]
     assert grant["qty"] == 200
-    assert grant["password"].startswith("bi")
+    assert grant["password"] and len(grant["password"]) <= 16
     assert 1 <= grant["channel"] <= 10
 
     assert done(client, grant, 200, snap({IRON: 200})).status_code == 200
@@ -160,7 +160,6 @@ def test_store_does_not_put_a_second_item_in_an_occupied_bin(client: TestClient)
     water = store(client, WATER, 100, kind="fluid")["grant"]
     assert water["kind"] == "fluid"
     assert water["password"] != iron["password"]
-    assert water["password"].startswith("bf")
 
 
 def test_a_reservation_cannot_be_spent_twice(client: TestClient) -> None:

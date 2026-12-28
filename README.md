@@ -88,13 +88,15 @@ executed against the real FastAPI app with no Minecraft and no network.
 ## Design in one paragraph
 
 `(channel, password)` is a mailbox, not a connection; nothing is paired and nothing
-ticks. The server allocates one address per bin and never reuses it. A bin holds one
-item type and a count. Taking reserves from the fullest bin that has the item;
-storing reserves room in the fullest bin that already holds it, or in an empty one,
-or in a freshly allocated bin. Nodes report `moved` plus a snapshot of the bin taken
-while still dialled to it, and the snapshot replaces the ledger's numbers whenever no
-other reservation is open on that bin. Reservations expire after 30 seconds; an
-expired reservation flags the bin for an audit, and the next node that talks to the
-server with a free port of the right kind is asked to read the bin for real. Every
+ticks. The server allocates one random address per bin (14 characters from a 55-letter
+CSPRNG alphabet, so about 81 bits) and never reuses it, so a stolen address is worth
+that one bin and nothing else. A bin holds one item type and a count. Taking reserves
+from the fullest bin that has the item; storing reserves room in the fullest bin that
+already holds it, or in an empty one, or in a freshly allocated bin. Nodes report
+`moved` plus a snapshot of the bin taken while still dialled to it, and the snapshot
+replaces the ledger's numbers whenever no other reservation is open on that bin.
+Reservations expire after 30 seconds; an expired reservation flags the bin for an
+audit, and the next node that talks to the server with a free port of the right kind is
+asked to read the bin for real. Every
 idle transmitter sits on a designated null address that is never allocated, so a
 hopper pushing into an idle transmitter cannot accidentally feed a live bin.

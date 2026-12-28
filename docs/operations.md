@@ -38,7 +38,7 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 | `FACTORY_DB_PATH` | `<repo>/data/factory.sqlite3` | SQLite file. Created on first run, directories included. |
 | `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/factory.lua` reads from. |
 | `FACTORY_NULL_CHANNEL` | `1` | Channel of the null address. |
-| `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. Must not start with `bi` or `bf`; the server refuses to start otherwise. |
+| `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. Must be 1 to 16 characters; the server refuses to start otherwise. The allocator will not hand this password out. |
 | `FACTORY_RESERVATION_TTL` | `30` | Seconds a reservation is valid. |
 | `FACTORY_ITEM_BIN_CAPACITY` | `576` | Assumed item capacity of a fresh bin, before the node has taught it otherwise (9 slots x 64). |
 | `FACTORY_FLUID_BIN_CAPACITY` | `1000` | Assumed fluid capacity, in mB. |
@@ -47,8 +47,8 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 
 Change `FACTORY_NULL_PASSWORD` only if the address is already in use in your world;
 after changing it, reboot the computers so they learn the new one from `hello`. Bins
-already allocated keep working, because the allocator's `bi`/`bf` prefixes can never
-collide with it.
+already allocated keep working: their passwords are fixed rows in the database and the
+allocator never reuses one, so nothing can collide with the new null address.
 
 ## The admin CLI
 
@@ -105,9 +105,12 @@ The ledger is a belief about the world, not the world. If the database is lost, 
 bin becomes an unknown until the nodes tell the server again. The recovery is
 deliberate rather than automatic:
 
-1. Start with a fresh database. It will allocate `bi00001` and so on again, and those
-   addresses may still hold items in the world from before. Check what is in them with
-   a computer before letting nodes store into them.
+1. Start with a fresh database. It will allocate fresh random addresses, so it will
+   almost certainly never point a node at an old bin again (random addresses, so an
+   81-bit collision between a new bin and an old one does not happen), and whatever
+   the old bins still hold is stranded until you look.
+   Nothing gets overwritten by accident, which is the safe failure. Check what is in
+   them with a computer before letting nodes store into them.
 2. If you want to keep the old allocation instead, restore the backup.
 3. If you want a node to look at an address that is not in the database, it cannot:
    `/api/audit` 404s on an unknown address. Standing at the transmitter and setting
@@ -129,3 +132,8 @@ items.
   the proxy.
 - Anyone who can reach the API can fill your bins, reserve your stock, or take items
   out through endpoints that hand out addresses. Keep it on the LAN.
+- Bin addresses are random (about 81 bits) and carry no structure, so learning one says
+  nothing about any other. They are still not secret from the world: the transmitter
+  block shows the address in its GUI while a node is working, so the scheme protects
+  the factory from players who are not standing at your machines. The null address is
+  public and always holds trash.

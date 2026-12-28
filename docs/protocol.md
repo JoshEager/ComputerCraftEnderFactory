@@ -23,7 +23,8 @@
   dropped.
 - A grant is `{"transfer", "kind", "item", "qty", "channel", "password"}`, or `null`
   when there is nothing to take or no room to store. `channel` is 1 to 10,
-  `password` at most 16 characters.
+  `password` at most 16 characters, opaque to the node: random today, whatever the
+  server says, never parsed or compared by the library.
 - An audit handed to a node is `{"kind", "channel", "password"}`.
 
 ## Endpoints
@@ -75,7 +76,7 @@ POST /api/store  {"node": "iron-farm", "item": "minecraft:iron_ingot", "count": 
 {
   "ok": true, "protocol": 1, "time": 1767000123.5,
   "grant": {"transfer": "9f3c1a2b", "kind": "item", "item": "minecraft:iron_ingot",
-            "qty": 128, "channel": 3, "password": "bi00004"},
+            "qty": 128, "channel": 3, "password": "k7Qm2XrT9dWpzA"},
   "audits": []
 }
 
@@ -85,7 +86,7 @@ POST /api/done  {"node": "iron-farm", "transfer": "9f3c1a2b", "moved": 128,
 {
   "ok": true, "protocol": 1, "time": 1767000123.6,
   "transfer": "9f3c1a2b", "moved": 128,
-  "bin": {"kind": "item", "channel": 3, "password": "bi00004"}
+  "bin": {"kind": "item", "channel": 3, "password": "k7Qm2XrT9dWpzA"}
 }
 ```
 
