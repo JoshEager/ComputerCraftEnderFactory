@@ -29,7 +29,8 @@ reach):
 ```sh
 uv sync
 cp .env.example .env
-# edit .env: set FACTORY_API_KEY to a long random string
+# edit .env: set FACTORY_API_KEY to a long random string, and FACTORY_PUBLIC_URL to the
+# address the computers will dial (it is baked into the factory.lua they fetch)
 uv run python -m app            # serves on 127.0.0.1:8000 by default
 ```
 
@@ -40,8 +41,9 @@ On each ComputerCraft computer, with an ender transmitter and a chest attached t
 
 ```sh
 # in the computer: fetch /lua/bootstrap.lua as /startup.lua (docs/nodes.md has the
-# one-liner) and set CONFIG.token, CONFIG.url and the storage side; then fetch
-# /lua/farm_node.lua as /node.lua the same way
+# one-liner) and set CONFIG.token and CONFIG.url there; then fetch /lua/farm_node.lua
+# as /node.lua the same way and set just its id, item and storage side, since the
+# factory.lua bootstrap fetches already carries the server's url and key
 ```
 
 `bootstrap.lua` fetches the library, runs the node program, and restarts it if it

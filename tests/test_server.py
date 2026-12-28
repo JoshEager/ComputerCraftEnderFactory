@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import time
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from .conftest import API_KEY, HEADERS, LUA_DIR
+from app.config import ConfigError, Settings
+from app.server import create_app, lua_string
+
+from .conftest import API_KEY, HEADERS, LUA_DIR, PUBLIC_URL
 
 IRON = "minecraft:iron_ingot"
 SWORD = "minecraft:iron_sword"
@@ -84,14 +89,62 @@ def test_lua_library_is_served_behind_the_key(client: TestClient) -> None:
     assert "M.PROTOCOL = 1" in response.text
 
 
+def test_the_library_arrives_with_the_servers_url_and_key_baked_in(client: TestClient) -> None:
+    """The fetched factory.lua carries both, so a node program on the computer passes
+    neither: it never has to know where the server is or what the key is."""
+    served = client.get("/lua/factory.lua", headers=HEADERS).text
+    assert f'local SERVER_DEFAULTS = {{ url = "{PUBLIC_URL}", token = "{API_KEY}" }}' in served
+    # The repo copy is what the tests and a laptop run: no secrets in it, no defaults.
+    assert "SERVER_DEFAULTS = nil" in (LUA_DIR / "factory.lua").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])
 def test_every_program_in_the_lua_dir_is_downloadable(client: TestClient, name: str) -> None:
     """A computer has to be able to fetch bootstrap.lua and the node programs, not just
-    the library: that is the whole install path in docs/nodes.md."""
+    the library: that is the whole install path in docs/nodes.md. The library is served
+    byte for byte except for its SERVER_DEFAULTS line; everything else is untouched."""
     assert client.get(f"/lua/{name}").status_code == 401
     response = client.get(f"/lua/{name}", headers=HEADERS)
     assert response.status_code == 200
-    assert response.text == (LUA_DIR / name).read_text(encoding="utf-8")
+    on_disk = (LUA_DIR / name).read_text(encoding="utf-8")
+    if name == "factory.lua":
+        baked = re.sub(
+            r"^local SERVER_DEFAULTS = nil\b.*$",
+            lambda _match: f'local SERVER_DEFAULTS = {{ url = "{PUBLIC_URL}", token = "{API_KEY}" }}',
+            on_disk,
+            flags=re.MULTILINE,
+        )
+        assert response.text == baked, "only the defaults line may differ from the repo copy"
+    else:
+        assert response.text == on_disk
+
+
+def test_a_library_that_lost_its_defaults_line_is_a_server_error(settings: Settings, tmp_path) -> None:
+    """Better a 500 than a library served with no url: the computer keeps its cached
+    copy and bootstrap logs the failure, instead of every node booting with defaults nil."""
+    (tmp_path / "factory.lua").write_text("return {} -- no SERVER_DEFAULTS line here\n", encoding="utf-8")
+    client = TestClient(create_app(replace(settings, lua_dir=tmp_path)))
+    response = client.get("/lua/factory.lua", headers=HEADERS)
+    assert response.status_code == 500
+    assert "SERVER_DEFAULTS" in response.json()["detail"]
+
+
+def test_lua_string_escapes_what_would_end_the_literal() -> None:
+    assert lua_string('http://a"b\\c:8000') == '"http://a\\"b\\\\c:8000"'
+    assert lua_string("line\nbreak\x00") == '"line\\010break\\000"'
+
+
+def test_the_public_url_is_required(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="FACTORY_PUBLIC_URL"):
+        Settings(api_key=API_KEY, database_path=tmp_path / "f.sqlite3", lua_dir=LUA_DIR, public_url="")
+    with pytest.raises(ConfigError, match="http"):
+        Settings(
+            api_key=API_KEY, database_path=tmp_path / "f.sqlite3", lua_dir=LUA_DIR, public_url="192.168.1.50:8000"
+        )
+    settings = Settings.from_env(
+        {"FACTORY_API_KEY": API_KEY, "FACTORY_PUBLIC_URL": "http://192.168.1.50:8000/"}
+    )
+    assert settings.public_url == "http://192.168.1.50:8000", "no trailing slash in the baked url"
 
 
 def test_the_lua_route_refuses_anything_but_a_flat_lua_name(client: TestClient) -> None:

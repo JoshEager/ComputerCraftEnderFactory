@@ -28,13 +28,14 @@ the computer's own disk, rooted at `/`, which is where the shell starts.
 /                             the computer's disk, writable (1 MB by default)
 ├── rom/                      read-only CraftOS image; leave it alone
 ├── startup.lua               = lua/bootstrap.lua, its CONFIG edited
-├── factory.lua               written by startup.lua at every boot from GET /lua/factory.lua
+├── factory.lua               written by startup.lua at every boot from GET /lua/factory.lua,
+│                             with the server's url and key already baked into it
 └── node.lua                  = lua/farm_node.lua, its CONFIG edited
 ```
 
 | Source in the repo | Served at | Landed on the computer as | Put there by |
 | --- | --- | --- | --- |
-| `lua/factory.lua` | `GET /lua/factory.lua` | `/factory.lua` | `startup.lua`, on every boot. Do not edit. |
+| `lua/factory.lua` | `GET /lua/factory.lua` | `/factory.lua` | `startup.lua`, on every boot. Do not edit: the server fills its `SERVER_DEFAULTS` line in with the url from `FACTORY_PUBLIC_URL` and the key from `FACTORY_API_KEY` as it serves it. |
 | `lua/bootstrap.lua` | `GET /lua/bootstrap.lua` | `/startup.lua` | you, once (step 1) |
 | `lua/farm_node.lua` | `GET /lua/farm_node.lua` | `/node.lua` | you, once (step 2) |
 
@@ -80,10 +81,18 @@ local CONFIG = {
 }
 ```
 
-That is the only place the key appears on the computer. Anyone at the computer can
-read it (`edit startup.lua`), which is the same as anyone being able to run a program
-that uses it. Treat the computer like a machine with the key written on it, because
-you can no longer tell a program you installed from a program that was edited later.
+This is the only place you type the key. The fetch above is authenticated with it, and
+the server answers that fetch with the same key (and its own url) baked into the
+`/factory.lua` it sends, so once the first boot has happened the key is on the computer
+twice: in `startup.lua` and in the fetched library. Running `edit factory.lua` shows it.
+That is the same as anyone being able to run a program that uses it, so treat the
+computer like a machine with the key written on it.
+
+A node program needs neither value, which is why `node.lua` below carries no url and no
+token. If you change `FACTORY_PUBLIC_URL` or `FACTORY_API_KEY` in the server's `.env`,
+restart the server and `reboot` the computers: the next fetch bakes the new values in.
+The key in `startup.lua` still has to be updated by hand, since that is what
+authenticates the fetch.
 
 ## 2. Put a node program on the computer as node.lua
 
@@ -94,8 +103,6 @@ it finds into the factory, in batches, sleeping between passes.
 local CONFIG = {
     id = "iron-farm",                   -- unique per computer
     label = "iron farm, north wall",
-    url = "http://192.168.1.50:8000",
-    token = "YOUR-KEY",
     item = "minecraft:iron_ingot",
     itemStorage = "right",              -- which side the chest is on
     batch = 128,
@@ -103,6 +110,13 @@ local CONFIG = {
     verbose = true,
 }
 ```
+
+There is no `url` and no `token` here on purpose. `factory.new` reads both from the
+`SERVER_DEFAULTS` table in `/factory.lua`, which the server filled in on the way out,
+so the farm program only says what is specific to that farm. Passing `url` or `token`
+explicitly still overrides the defaults, which is how a node can be pointed at a second
+server, and how `tests/lua/node_test.lua` drives the repository copy of the library,
+which has no defaults.
 
 Fetch it the same way, under the name the bootstrap expects (`program` in its CONFIG):
 
@@ -154,8 +168,6 @@ local factory = require("factory")
 
 local node = factory.new{
     id = "gear-machine",
-    url = "http://192.168.1.50:8000",
-    token = "YOUR-KEY",
     itemStorage = "top",   -- the chest the machine pulls from
 }
 node:start()
@@ -205,9 +217,11 @@ an error.
 | Symptom | Likely cause |
 | --- | --- |
 | `bootstrap: set CONFIG.token to the server's FACTORY_API_KEY` | You did not edit CONFIG.token, or it is shorter than 16 characters. |
-| `the API key was refused (HTTP 401); check CONFIG.token` | Wrong key in `CONFIG.token`. |
+| `the API key was refused (HTTP 401); check CONFIG.token` | Wrong key in `CONFIG.token`. The GET of `factory.lua` carries the token baked in by the server, so a key mismatch on an API call after a key change can instead show up as a 401 from the node itself until you `reboot`. |
 | `Domain not permitted` | The Minecraft server's `http.rules` does not allow the factory host. |
-| `could not reach the factory server: ...` | Wrong URL, server not running, or the machine cannot reach the port. `node:start()` retries 5 times, 3 s apart, then errors and bootstrap restarts it. |
+| `could not reach the factory server: ...` | Wrong URL, server not running, or the machine cannot reach the port. Check `FACTORY_PUBLIC_URL` in the server's `.env` first: that, not `FACTORY_HOST`, is what gets baked into the library the computers fetch. `node:start()` retries 5 times, 3 s apart, then errors and bootstrap restarts it. |
+| `factory.new: url is required (the served factory.lua carries it; ...)` | You are running the repository copy of `factory.lua`, which has `SERVER_DEFAULTS = nil`. Boot through `bootstrap.lua`, or pass `url` and `token` to `factory.new`. |
+| `raw.githubusercontent.com`-style fetch of `factory.lua` | A library fetched from anywhere but your own server has no baked defaults. Fetch it from `/lua/factory.lua`. |
 | `no ender transmitter attached to computer N` | The transmitter is not adjacent to the computer, or Create: Ender Transmission is not installed. `peripherals` in the shell lists what the computer sees. |
 | `right is not a ... . Set itemStorage ...` | `itemStorage` names something that is not a chest, or names a transmitter, or there are two chests and you left it out. |
 | `ignoring left: not an item or fluid buffer` | Normal for an energy transmitter. Logged, not used. |

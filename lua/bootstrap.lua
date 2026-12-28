@@ -8,13 +8,16 @@
 ---   3. restarts the node program if it crashes, after a pause.
 ---
 --- The API key lives in CONFIG below. It is the same value as the server's
---- FACTORY_API_KEY in .env. This file is the only thing on the computer that needs it.
+--- FACTORY_API_KEY in .env, and this file is the only place on the computer you type it:
+--- the library it fetches comes back with the server's url and key already baked into
+--- its SERVER_DEFAULTS, so node programs need neither.
 
 local CONFIG = {
     -- Where the factory server listens, no trailing slash needed.
     url = "http://192.168.1.50:8000",
 
-    -- The server's FACTORY_API_KEY. Anyone who can read this computer can read it.
+    -- The server's FACTORY_API_KEY. Anyone who can read this computer can read it, here
+    -- and in the /factory.lua this fetches, which the server fills in with the same key.
     token = "PASTE_YOUR_FACTORY_API_KEY_HERE",
 
     -- The node program to run. This file is yours to edit; bootstrap only fetches

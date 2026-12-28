@@ -5,19 +5,21 @@
 --- may use for its next move; the node dials the mailbox, moves what it can, and
 --- reports what actually moved. Nodes never choose addresses themselves.
 ---
---- The server serves this file at GET /lua/factory.lua, behind the same API key.
---- Do not edit the copy on the computer: re-fetch it (lua/bootstrap.lua does), so the
---- protocol version stays in step with the server.
+--- The server serves this file at GET /lua/factory.lua, behind the same API key, with its
+--- own url and API key baked in (see SERVER_DEFAULTS below), so node programs do not
+--- carry either. Do not edit the copy on the computer: re-fetch it (lua/bootstrap.lua
+--- does), so the protocol version stays in step with the server.
 ---
 ---   local factory = require("factory")
 ---   local node = factory.new{
 ---       id = "gear-farm",
----       url = "http://192.168.1.50:8000",
----       token = "...",            -- the server's FACTORY_API_KEY
 ---       itemStorage = "right",    -- the chest this node reads/writes
 ---   }
 ---   node:start()
 ---   local moved = node:take("minecraft:iron_ingot", 64)
+---
+--- Running the copy in this repository instead of the one bootstrap fetched means passing
+--- url and token yourself: the repo copy has no defaults.
 ---
 --- Requires CC:Tweaked 1.101 or later (textutils.serializeJSON, peripheral.hasType,
 --- http.post with headers, and empty_json_array).
@@ -27,6 +29,10 @@ local M = {}
 --: Must match app/config.py PROTOCOL_VERSION. The server refuses a node that differs.
 M.PROTOCOL = 1
 M.VERSION = "0.1.0"
+
+--- The server's url and API key, baked in by app/server.py as it serves this file.
+--- In the repository this is nil, and factory.new needs url and token passed in.
+local SERVER_DEFAULTS = nil -- replaced on the way out; see app/server.py with_server_defaults
 
 local Node = {}
 Node.__index = Node
@@ -214,8 +220,10 @@ end
 ---
 --- @tparam table config
 ---   id            unique name for this computer (required)
----   url           server base URL, e.g. "http://192.168.1.50:8000" (required)
----   token         the server's FACTORY_API_KEY (required)
+---   url           server base URL, e.g. "http://192.168.1.50:8000". Optional: the copy
+---                 the server serves already carries it. Required only when running the
+---                 repository copy of this file.
+---   token         the server's FACTORY_API_KEY. Optional, same as url.
 ---   itemStorage   peripheral name of the chest this node uses (optional: inferred
 ---                 when exactly one non-transmitter inventory is attached)
 ---   fluidStorage  likewise for a tank
@@ -224,13 +232,25 @@ end
 function M.new(config)
     assert(type(config) == "table", "factory.new expects a table")
     assert(type(config.id) == "string" and #config.id > 0, "factory.new: id is required")
-    assert(type(config.url) == "string" and #config.url > 0, "factory.new: url is required")
-    assert(type(config.token) == "string" and #config.token > 0, "factory.new: token is required")
+
+    local defaults = type(SERVER_DEFAULTS) == "table" and SERVER_DEFAULTS or {}
+    local url = config.url
+    if type(url) ~= "string" or #url == 0 then
+        url = defaults.url
+    end
+    local token = config.token
+    if type(token) ~= "string" or #token == 0 then
+        token = defaults.token
+    end
+    assert(type(url) == "string" and #url > 0,
+        "factory.new: url is required (the served factory.lua carries it; the repo copy does not)")
+    assert(type(token) == "string" and #token > 0,
+        "factory.new: token is required (the served factory.lua carries it; the repo copy does not)")
 
     return setmetatable({
         id = config.id,
-        url = trim(config.url),
-        token = config.token,
+        url = trim(url),
+        token = token,
         label = config.label,
         itemStorage = config.itemStorage,
         fluidStorage = config.fluidStorage,

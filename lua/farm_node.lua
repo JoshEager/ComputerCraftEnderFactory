@@ -1,7 +1,9 @@
 --- farm_node.lua -- an example producer node: a farm that pushes its output into the factory.
 ---
 --- Copy this to the computer as /node.lua (the name bootstrap.lua runs by default) and
---- edit CONFIG. Needs /factory.lua beside it, which bootstrap.lua fetches.
+--- edit CONFIG. Needs /factory.lua beside it, which bootstrap.lua fetches. That copy
+--- arrives with the server's url and key baked into it, which is why CONFIG has neither:
+--- what is left is only what is specific to this farm.
 ---
 --- The loop is deliberately dumb: look in the chest, hand over up to `batch` of the
 --- item, go back to sleep. Two things make that safe:
@@ -20,10 +22,6 @@ local CONFIG = {
     id = "iron-farm",
     label = "iron farm, north wall",
 
-    -- The same server URL and API key as bootstrap.lua.
-    url = "http://192.168.1.50:8000",
-    token = "PASTE_YOUR_FACTORY_API_KEY_HERE",
-
     item = "minecraft:iron_ingot",
     itemStorage = "right",  -- the chest the farm drops into
 
@@ -35,8 +33,6 @@ local CONFIG = {
 local node = factory.new{
     id = CONFIG.id,
     label = CONFIG.label,
-    url = CONFIG.url,
-    token = CONFIG.token,
     itemStorage = CONFIG.itemStorage,
     log = function(message)
         if CONFIG.verbose then

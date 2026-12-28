@@ -1,7 +1,9 @@
 """Runtime configuration.
 
-Everything comes from the environment (and `.env`, if present). The only required
-value is FACTORY_API_KEY; the server refuses to start without it rather than run open.
+Everything comes from the environment (and `.env`, if present). Two values are required:
+FACTORY_API_KEY, without which the server refuses to start rather than run open, and
+FACTORY_PUBLIC_URL, the address nodes dial, which the server bakes into the library it
+serves (see app.server.with_server_defaults).
 """
 
 from __future__ import annotations
@@ -61,6 +63,10 @@ class Settings:
     api_key: str
     database_path: Path
     lua_dir: Path
+    #: The address a computer on the network uses to reach this server, e.g.
+    #: "http://192.168.1.50:8000". No trailing slash. Baked into the copy of
+    #: factory.lua the server hands out, so node programs never carry it.
+    public_url: str
     null_channel: int = 1
     null_password: str = "null"
     reservation_ttl: float = 30.0
@@ -75,6 +81,15 @@ class Settings:
             raise ConfigError("FACTORY_API_KEY must be set (see .env.example)")
         if len(self.api_key) < 16:
             raise ConfigError("FACTORY_API_KEY must be at least 16 characters")
+        if not self.public_url:
+            raise ConfigError(
+                "FACTORY_PUBLIC_URL must be set: the address nodes use to reach this server "
+                "(see .env.example)"
+            )
+        if not self.public_url.startswith(("http://", "https://")):
+            raise ConfigError(
+                f"FACTORY_PUBLIC_URL must start with http:// or https://, got {self.public_url!r}"
+            )
         if not 1 <= self.null_channel <= CHANNEL_COUNT:
             raise ConfigError(f"FACTORY_NULL_CHANNEL must be between 1 and {CHANNEL_COUNT}")
         if not self.null_password:
@@ -99,11 +114,14 @@ class Settings:
 
         db_raw = _env_str(env, "FACTORY_DB_PATH", None) or str(REPO_ROOT / "data" / "factory.sqlite3")
         lua_raw = _env_str(env, "FACTORY_LUA_DIR", None) or str(REPO_ROOT / "lua")
+        # Nodes are told this address, so a trailing slash is a typo, not a path.
+        public_raw = (_env_str(env, "FACTORY_PUBLIC_URL", None) or "").rstrip("/")
 
         return cls(
             api_key=_env_str(env, "FACTORY_API_KEY", None) or "",
             database_path=Path(db_raw).expanduser(),
             lua_dir=Path(lua_raw).expanduser(),
+            public_url=public_raw,
             null_channel=_env_int(env, "FACTORY_NULL_CHANNEL", 1),
             null_password=_env_str(env, "FACTORY_NULL_PASSWORD", "null") or "null",
             reservation_ttl=_env_float(env, "FACTORY_RESERVATION_TTL", 30.0),

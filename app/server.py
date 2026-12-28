@@ -25,7 +25,59 @@ NODE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
 ITEM_ID = r"^[a-z0-9_.-]+:[a-z0-9_./-]+$"
 #: A downloadable program in FACTORY_LUA_DIR. One path segment, no leading dot, .lua only.
 LUA_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\.lua$")
+
+#: The node library. Unlike every other .lua file, it is served with the server's url and
+#: API key baked in, so a node program on the computer passes neither to factory.new.
+LIBRARY_NAME = "factory.lua"
+
+#: The line in lua/factory.lua that the baked defaults replace. Exactly one, or the
+#: library is not served: a node with no url is worse than a loud server error.
+DEFAULTS_LINE = re.compile(r"^local SERVER_DEFAULTS = nil\b.*$", re.MULTILINE)
 Kind = Literal["item", "fluid"]
+
+
+class UnbakeableLibrary(RuntimeError):
+    """Raised when lua/factory.lua has lost the line the baked defaults go on."""
+
+
+def lua_string(value: str) -> str:
+    """`value` as a Lua string literal, for source the server generates.
+
+    Only what could end the literal or the line is escaped. Control characters go out as
+    three-digit decimal escapes, which Lua reads back verbatim and which cannot swallow
+    the character after them (a \\ddd escape stops at three digits).
+    """
+    out = ['"']
+    for char in value:
+        if char == "\\":
+            out.append("\\\\")
+        elif char == '"':
+            out.append('\\"')
+        elif ord(char) < 32 or ord(char) == 127:
+            out.append("\\%03d" % ord(char))
+        else:
+            out.append(char)
+    out.append('"')
+    return "".join(out)
+
+
+def with_server_defaults(body: str, settings: Settings) -> str:
+    """Put the server's url and API key into the library on the way out.
+
+    The fetched copy of factory.lua then knows both, so a node program written for it
+    passes only its own id and storages. The repo copy keeps `SERVER_DEFAULTS = nil`,
+    which is what makes it runnable and testable without a server's secrets.
+    """
+    baked = "local SERVER_DEFAULTS = { url = %s, token = %s }" % (
+        lua_string(settings.public_url),
+        lua_string(settings.api_key),
+    )
+    patched, count = DEFAULTS_LINE.subn(lambda _match: baked, body)
+    if count != 1:
+        raise UnbakeableLibrary(
+            f"{LIBRARY_NAME} must contain exactly one 'local SERVER_DEFAULTS = nil' line, found {count}"
+        )
+    return patched
 
 
 class PortInfo(BaseModel):
@@ -112,13 +164,22 @@ def create_app(settings: Settings) -> FastAPI:
         One flat directory, flat names, no path separators: the name is checked against
         LUA_NAME and the resolved path has to sit directly in the directory, so nothing
         outside it can be read through this route even by a crafted URL.
+
+        factory.lua is the one file not sent byte for byte: its SERVER_DEFAULTS line
+        goes out carrying this server's url and API key (with_server_defaults).
         """
         if not LUA_NAME.fullmatch(name):
             raise HTTPException(status_code=404, detail=f"no lua file named {name!r}")
         path = settings.lua_dir / name
         if path.resolve().parent != settings.lua_dir.resolve() or not path.is_file():
             raise HTTPException(status_code=404, detail=f"no lua file named {name!r}")
-        return PlainTextResponse(path.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
+        body = path.read_text(encoding="utf-8")
+        if name == LIBRARY_NAME:
+            try:
+                body = with_server_defaults(body, settings)
+            except UnbakeableLibrary as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return PlainTextResponse(body, media_type="text/plain; charset=utf-8")
 
     @app.post("/api/hello")
     def hello(body: HelloBody, conn=Depends(get_conn), _: None = Depends(auth)) -> dict[str, Any]:

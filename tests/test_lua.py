@@ -90,12 +90,42 @@ def test_node_library_against_the_server(lua: Any, client) -> None:
 
 
 @pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])
+def test_every_lua_file_is_behind_the_key(client, name: str) -> None:
+    assert client.get(f"/lua/{name}", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get(f"/lua/{name}").status_code == 401, "the lua files are behind the API key too"
+
+
+@pytest.mark.parametrize("name", ["bootstrap.lua", "farm_node.lua"])
 def test_every_lua_file_served_over_http_is_the_file_on_disk(client, name: str) -> None:
+    """factory.lua is the one exception: the server bakes its url and key into it."""
     response = client.get(f"/lua/{name}", headers=HEADERS)
     assert response.status_code == 200
     assert response.text == (ROOT / "lua" / name).read_text(encoding="utf-8")
-    assert client.get(f"/lua/{name}", headers={"X-API-Key": "wrong"}).status_code == 401
-    assert client.get(f"/lua/{name}").status_code == 401, "the lua files are behind the API key too"
+
+
+def test_a_node_reads_the_url_and_key_from_the_served_library(lua: Any, client, settings: Any) -> None:
+    """The whole point of baking: node.lua passes an id and nothing else, and the node
+    still knows where the server is and what the key is. The copy the server hands out
+    is what gets loaded here, not the repo copy."""
+    lua.globals().SERVED_SOURCE = client.get("/lua/factory.lua", headers=HEADERS).text
+    node = lua.execute(
+        'local factory = assert(load(SERVED_SOURCE, "factory.lua"))()\n'
+        'return factory.new{ id = "baked-node", log = function() end }'
+    )
+    assert node.url == settings.public_url
+    assert node.token == settings.api_key
+
+
+def test_the_repo_copy_still_wants_a_url_passed_in(lua: Any) -> None:
+    """The file in the repository has SERVER_DEFAULTS = nil, so it cannot silently dial
+    nowhere: factory.new says what is missing."""
+    message = lua.execute(
+        'local factory = assert(load(FACTORY_SOURCE, "factory.lua"))()\n'
+        'local ok, err = pcall(factory.new, { id = "no-url" })\n'
+        'if ok then return "NO ERROR" end\n'
+        'return tostring(err)'
+    )
+    assert "url is required" in message
 
 
 @pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])

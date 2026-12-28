@@ -10,8 +10,8 @@ uv run python -m app
 ```
 
 `uv run python -m app` reads `.env`, refuses to start if `FACTORY_API_KEY` is missing
-or shorter than 16 characters, creates the schema if needed and serves on
-`127.0.0.1:8000`. `FACTORY_HOST` and `FACTORY_PORT` change that. Run
+or shorter than 16 characters, or if `FACTORY_PUBLIC_URL` is missing, creates the schema
+if needed and serves on `127.0.0.1:8000`. `FACTORY_HOST` and `FACTORY_PORT` change that. Run
 `uv run python -m app.cli` for the admin views described below.
 
 Test with:
@@ -34,7 +34,8 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every request, including the library download. |
+| `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every request, including the library download. Also baked into the copy of `factory.lua` the server serves, next to `FACTORY_PUBLIC_URL`, as the `SERVER_DEFAULTS` line; see below. |
+| `FACTORY_PUBLIC_URL` | none, required | The address nodes dial, e.g. `http://192.168.1.50:8000`, no trailing slash. Must be `http://` or `https://` and has to be reachable from the Minecraft server, so not `127.0.0.1` unless the computers run there. Not the same thing as `FACTORY_HOST`, which is only where this process listens. Baked into the served library. |
 | `FACTORY_DB_PATH` | `<repo>/data/factory.sqlite3` | SQLite file. Created on first run, directories included. |
 | `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/{name}` reads from. Every `.lua` file directly in this directory is downloadable, so a new node program can be added by dropping the file there. |
 | `FACTORY_NULL_CHANNEL` | `1` | Channel of the null address. |
@@ -49,6 +50,18 @@ Change `FACTORY_NULL_PASSWORD` only if the address is already in use in your wor
 after changing it, reboot the computers so they learn the new one from `hello`. Bins
 already allocated keep working: their passwords are fixed rows in the database and the
 allocator never reuses one, so nothing can collide with the new null address.
+
+The one file that is not served byte for byte is `factory.lua`. As it goes out on
+`GET /lua/factory.lua`, the line `local SERVER_DEFAULTS = nil` in the repo copy is
+replaced with `local SERVER_DEFAULTS = { url = ..., token = ... }` carrying
+`FACTORY_PUBLIC_URL` and `FACTORY_API_KEY`, and the node library falls back to those in
+`factory.new`, so a node program on a computer passes neither. The repository copy keeps
+`nil` and needs both passed in. If `factory.lua` in `FACTORY_LUA_DIR` has lost or
+duplicated that line, the route answers `500` with an explanation rather than serving a
+library that has no address; the computer keeps its cached copy. Change either variable,
+restart the server and `reboot` the computers: the next boot's fetch writes the new
+values into `/factory.lua` (and the key in each computer's `startup.lua` still has to be
+edited by hand, since that is what authenticates the fetch).
 
 ## The admin CLI
 

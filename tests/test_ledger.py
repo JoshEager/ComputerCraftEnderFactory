@@ -20,6 +20,7 @@ def env(tmp_path: Path) -> Iterator[tuple[Settings, object]]:
         api_key="x" * 32,
         database_path=tmp_path / "db.sqlite3",
         lua_dir=tmp_path,
+        public_url="http://ledger.test:8000",
         reservation_ttl=30.0,
     )
     init_db(settings.database_path)

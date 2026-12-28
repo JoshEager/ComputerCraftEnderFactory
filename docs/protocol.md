@@ -32,7 +32,7 @@
 | Method | Path | Body / query | Reply adds |
 | --- | --- | --- | --- |
 | GET | `/health` | | `version`. No key needed. |
-| GET | `/lua/{name}` | | plain text of `<FACTORY_LUA_DIR>/<name>`. `name` is one flat `.lua` file name: `factory.lua`, `bootstrap.lua`, `farm_node.lua`, or your own. 404 for anything else, 401 without the key. Not part of the JSON protocol. |
+| GET | `/lua/{name}` | | plain text of `<FACTORY_LUA_DIR>/<name>`. `name` is one flat `.lua` file name: `factory.lua`, `bootstrap.lua`, `farm_node.lua`, or your own. 404 for anything else, 401 without the key. Not part of the JSON protocol. Every file is served byte for byte except `factory.lua`, whose `SERVER_DEFAULTS` line is rewritten to carry this server's `FACTORY_PUBLIC_URL` and `FACTORY_API_KEY`, so the fetched library knows both and a node program needs neither. |
 | POST | `/api/hello` | `{node, protocol, label?, ports: [{name, kind}]}` | `node`, `null: {channel, password}`, `audits` |
 | POST | `/api/heartbeat` | `{node}` | `node`, `audits` |
 | POST | `/api/take` | `{node, kind?, item, count}` | `grant`, `audits` |
@@ -101,8 +101,8 @@ local factory = require("factory")
 
 local node = factory.new{
     id = "iron-farm",              -- required, unique
-    url = "http://192.168.1.50:8000", -- required
-    token = "the-api-key",         -- required, sent as X-API-Key
+    -- url and token: optional. The copy of factory.lua your server serves already
+    -- carries both, as `local SERVER_DEFAULTS = { url = ..., token = ... }`.
     itemStorage = "right",         -- optional, inferred if exactly one chest is attached
     fluidStorage = nil,            -- optional, likewise for a tank
     label = "iron farm, north wall", -- optional, shown by `app.cli nodes`
@@ -110,6 +110,11 @@ local node = factory.new{
 }
 node:start()
 ```
+
+`url` and `token` are read from `SERVER_DEFAULTS` when they are not passed, which is how
+a computer's `node.lua` stays free of both. Pass them to override the defaults; they are
+required only against a library without defaults, such as the copy in this repository
+(which has `SERVER_DEFAULTS = nil`).
 
 `factory.new` only stores configuration. Everything else is a method:
 
