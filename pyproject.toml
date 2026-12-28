@@ -1,0 +1,22 @@
+[project]
+name = "computercraft-ender-factory"
+version = "0.1.0"
+description = "Ledger and node library for moving items between ComputerCraft-controlled Create ender transmitters"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-dotenv>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "lupa>=2.9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

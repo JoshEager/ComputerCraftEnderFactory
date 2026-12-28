@@ -1,0 +1,30 @@
+# systemd unit for the factory server. Adjust User, WorkingDirectory and the paths to
+# uv if yours differ, then:
+#
+#   sudo cp scripts/factory.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now factory
+#   journalctl -u factory -f
+#
+# Settings come from .env in WorkingDirectory, so there is nothing to put on the
+# command line.
+
+[Unit]
+Description=ComputerCraft Ender Factory ledger
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=user
+WorkingDirectory=/home/user/Projects/ComputerCraftEnderFactory
+ExecStart=/usr/local/bin/uv run python -m app
+Restart=on-failure
+RestartSec=3
+
+# The database and .env are the only state. Let the service write to them and nothing
+# else; uv writes its cache under the user's home, which is allowed by default.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

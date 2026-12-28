@@ -1,0 +1,131 @@
+# Running it
+
+## First run
+
+```sh
+uv sync
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # paste into .env
+uv run python -m app
+```
+
+`uv run python -m app` reads `.env`, refuses to start if `FACTORY_API_KEY` is missing
+or shorter than 16 characters, creates the schema if needed and serves on
+`127.0.0.1:8000`. `FACTORY_HOST` and `FACTORY_PORT` change that. Run
+`uv run python -m app.cli` for the admin views described below.
+
+Test with:
+
+```sh
+curl -s http://127.0.0.1:8000/health
+curl -s -H "X-API-Key: $FACTORY_API_KEY" http://127.0.0.1:8000/api/bins
+```
+
+By default it listens on loopback only. That is deliberate: the key is a single shared
+secret and it travels in a plain header. To reach it from the Minecraft server, either
+run it on that machine and let the ComputerCraft computers reach it over the LAN (bind
+`0.0.0.0` and firewall the port to your LAN), or put it behind a reverse proxy that
+terminates TLS. Do not expose it to the internet as plain HTTP.
+
+`scripts/factory.service` is a systemd unit you can adapt: it runs `uv run python -m
+app` from the repo directory, reads `.env` from there, and restarts on failure.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every request, including the library download. |
+| `FACTORY_DB_PATH` | `<repo>/data/factory.sqlite3` | SQLite file. Created on first run, directories included. |
+| `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/factory.lua` reads from. |
+| `FACTORY_NULL_CHANNEL` | `1` | Channel of the null address. |
+| `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. Must not start with `bi` or `bf`; the server refuses to start otherwise. |
+| `FACTORY_RESERVATION_TTL` | `30` | Seconds a reservation is valid. |
+| `FACTORY_ITEM_BIN_CAPACITY` | `576` | Assumed item capacity of a fresh bin, before the node has taught it otherwise (9 slots x 64). |
+| `FACTORY_FLUID_BIN_CAPACITY` | `1000` | Assumed fluid capacity, in mB. |
+| `FACTORY_AUDIT_RECLAIM_AFTER` | `300` | Seconds before an audit handed to a silent node is offered again. |
+| `FACTORY_HOST`, `FACTORY_PORT` | `127.0.0.1`, `8000` | Where `python -m app` listens. |
+
+Change `FACTORY_NULL_PASSWORD` only if the address is already in use in your world;
+after changing it, reboot the computers so they learn the new one from `hello`. Bins
+already allocated keep working, because the allocator's `bi`/`bf` prefixes can never
+collide with it.
+
+## The admin CLI
+
+The CLI opens the SQLite file directly, so it needs no API key and works while the
+server is running (WAL mode lets readers in alongside the writer).
+
+```sh
+uv run python -m app.cli bins                  # every bin, its address, contents, state
+uv run python -m app.cli nodes                 # who checked in, with ports and last seen
+uv run python -m app.cli transfers --limit 50  # reservations: granted, moved, status
+uv run python -m app.cli audits --limit 50     # corrections and expired reservations
+uv run python -m app.cli stock minecraft:iron_ingot
+uv run python -m app.cli stock minecraft:water --kind fluid
+uv run python -m app.cli retire 7              # stop allocating and auditing bin 7
+uv run python -m app.cli activate 7            # undo retire / quarantine
+uv run python -m app.cli quarantine 7          # stop allocating until a human looks
+```
+
+Reading the audits list is the health check that matters. A row with reason
+`expired` means a node died or lost the network holding a reservation; the bin is
+flagged and an audit is on its way. A row with reason `snapshot` or `audit` whose
+`expected` and `actual` differ means the ledger was wrong about a bin and has now been
+told what is really in it. Lots of those on the same bin mean something outside the
+system is touching that address, usually a player with a transmitter set by hand.
+
+## Backups
+
+Everything the server knows is in the one SQLite file (`FACTORY_DB_PATH`, default
+`data/factory.sqlite3`), plus `.env` for the key. `.gitignore` excludes both.
+
+```sh
+sqlite3 data/factory.sqlite3 ".backup 'backup/factory-$(date +%F).sqlite3'"
+```
+
+or stop the server and copy the file (and the `-wal` file beside it, if present). A
+backup without the key is still readable; a key without the database is not useful.
+
+## Upgrades
+
+- Changing the API (routes, field names, meanings) means bumping `PROTOCOL_VERSION` in
+  `app/config.py` and `M.PROTOCOL` in `lua/factory.lua`, adding a `meta` migration if
+  the schema changed, and restarting. Old nodes get a 400 at `hello` telling them to
+  re-fetch, and `bootstrap.lua` re-fetches on the next boot, so the fleet catches up at
+  the next reboot. Nodes that are mid-transfer keep working, because their `done` only
+  carries fields that existed before.
+- Changing the ledger's logic without changing the wire format needs no node reboot:
+  the library is only the protocol.
+- Changing `factory.lua` only: the next boot of each computer picks it up; nothing on
+  the server changes. If you want it now, `reboot` the computers.
+
+## Losing the database
+
+The ledger is a belief about the world, not the world. If the database is lost, every
+bin becomes an unknown until the nodes tell the server again. The recovery is
+deliberate rather than automatic:
+
+1. Start with a fresh database. It will allocate `bi00001` and so on again, and those
+   addresses may still hold items in the world from before. Check what is in them with
+   a computer before letting nodes store into them.
+2. If you want to keep the old allocation instead, restore the backup.
+3. If you want a node to look at an address that is not in the database, it cannot:
+   `/api/audit` 404s on an unknown address. Standing at the transmitter and setting
+   the address by hand is the way to inspect it first.
+
+Nothing in the mod is deleted by this system, so a lost ledger costs round trips, not
+items.
+
+## Security notes
+
+- One shared API key identifies the server to every node and every node to the server.
+  It does not identify individual nodes; any holder can call any endpoint, including
+  `/api/bins`. Treat it as one credential for the whole fleet.
+- The key is compared in constant time and is never logged by the server or the library.
+  It is stored in `.env` on the server and in `startup.lua` on each computer.
+- `GET /health` and the interactive `/docs` are unauthenticated. They expose the API
+  shape and the version, no data. If you do not want `/docs`, run uvicorn with
+  `--no-docs` equivalent by setting `docs_url=None` on the app, or block the path at
+  the proxy.
+- Anyone who can reach the API can fill your bins, reserve your stock, or take items
+  out through endpoints that hand out addresses. Keep it on the LAN.

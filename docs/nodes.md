@@ -1,0 +1,172 @@
+# Setting up computers
+
+## What a node needs
+
+- CC:Tweaked 1.101 or newer (the library uses `http.post` with headers,
+  `textutils.serializeJSON`, `peripheral.hasType` and `empty_json_array`).
+- The `http` API enabled on the server (it is by default) and permission to reach
+  the factory server's host. CC allows any host by default; if you have added
+  `http.rules` to the server config, allow the factory host there.
+- At least one Create ender transmitter next to the computer. The energy transmitter
+  is ignored; it is a rotational link, not a buffer.
+- Something to move items to or from: a chest next to the computer, a barrel, a
+  hopper line, a tank for fluid. It does not have to be adjacent to the transmitter;
+  the transmitter is dialled by the program and the chest is just another inventory.
+
+A node is a computer plus its transmitters. One computer with two transmitters has two
+ports and can do two moves at once; two computers with one transmitter each are two
+nodes. Node ids are chosen by you and must be unique.
+
+## 1. Put bootstrap.lua on the computer as startup.lua
+
+The file to install is `lua/bootstrap.lua` from this repo. Easier than typing it out is
+to fetch it from the server, in the computer's shell (`Ctrl+T`, or at the prompt
+before anything is running):
+
+```lua
+local r = http.get("http://192.168.1.50:8000/lua/bootstrap.lua", { ["X-API-Key"] = "YOUR-KEY" })
+local f = fs.open("startup.lua", "w") f.write(r.readAll()) f.close() r.close()
+```
+
+`wget` will not do, because it cannot send the `X-API-Key` header. The password box
+in the transmitter GUI caps at 16 characters for the same reason the server does; the
+API key is not subject to that limit, it just goes in a header.
+
+Then edit the CONFIG block at the top of `/startup.lua`:
+
+```lua
+local CONFIG = {
+    url = "http://192.168.1.50:8000",   -- no trailing slash needed
+    token = "YOUR-KEY",                 -- the server's FACTORY_API_KEY
+    program = "node.lua",               -- what to run after fetching the library
+    library = "factory.lua",
+}
+```
+
+That is the only place the key appears on the computer. Anyone at the computer can
+read it (`edit startup.lua`), which is the same as anyone being able to run a program
+that uses it. Treat the computer like a machine with the key written on it, because
+you can no longer tell a program you installed from a program that was edited later.
+
+## 2. Put a node program on the computer as node.lua
+
+`lua/farm_node.lua` is a producer: it counts one item in a chest and stores whatever
+it finds into the factory, in batches, sleeping between passes.
+
+```lua
+local CONFIG = {
+    id = "iron-farm",                   -- unique per computer
+    label = "iron farm, north wall",
+    url = "http://192.168.1.50:8000",
+    token = "YOUR-KEY",
+    item = "minecraft:iron_ingot",
+    itemStorage = "right",              -- which side the chest is on
+    batch = 128,
+    interval = 2,
+    verbose = true,
+}
+```
+
+Fetch it the same way (`/lua/farm_node.lua` is not served; copy the file into the
+computer by editing it there, or serve it yourself if you want a fleet). It is yours
+to edit.
+
+Then `reboot`. On boot you should see:
+
+```
+[bootstrap] library updated: factory.lua
+[factory] node iron-farm online with 1 port(s)
+```
+
+From the server, `uv run python -m app.cli nodes` should now list it, and
+`uv run python -m app.cli bins` will show a bin appear the first time the farm stores
+something.
+
+### What the loop is doing
+
+- `node:store(item, n)` asks the server for room, dials the bin it is given, pulls
+  from the chest into the transmitter, dials the null address again, and reports what
+  moved. The return value is how many items actually left the chest.
+- If the factory is full, `store` returns 0 and the loop simply tries again next pass.
+- Every 15 idle passes it sends a heartbeat, which is also how it receives audits.
+- The whole pass is wrapped in `pcall`: a dead network or a broken transmitter prints
+  an error and the loop continues. `bootstrap.lua` restarts the program if it stops for
+  any other reason.
+
+Change `batch` to taste. Larger batches mean fewer round trips and longer holds on a
+bin; the reserve-TTL is 30 s, so a batch that takes longer than that to move is a
+problem, not a bigger batch. A hopper feeding a chest at 2.5 items/s is fine at 128
+and `interval = 2`.
+
+## Take: a consumer node
+
+The other half of the library is `node:take(item, count)`, which pulls from the
+factory into the node's storage. A crafting machine fed by a chest:
+
+```lua
+local factory = require("factory")
+
+local node = factory.new{
+    id = "gear-machine",
+    url = "http://192.168.1.50:8000",
+    token = "YOUR-KEY",
+    itemStorage = "top",   -- the chest the machine pulls from
+}
+node:start()
+
+while true do
+    local moved = node:take("minecraft:iron_ingot", 64)
+    if moved == 0 then
+        sleep(5)          -- factory is empty; or no iron has been stored yet
+    end
+end
+```
+
+`take` returns as soon as it has moved what it asked for or the factory ran out, so a
+consumer that wants to stay busy can loop on it. An empty result means either no bin
+holds the item or all of it is reserved by another consumer right now; `node:available`
+tells you which (it counts only what is not reserved).
+
+## Several transmitters on one computer
+
+The library discovers every attached transmitter at `node:start()` and classifies it:
+`list()` makes it an item port, `tanks()` a fluid port, anything else (the energy
+transmitter) is logged and ignored. With two item transmitters, the calls pick a free
+one automatically and a second call running in another coroutine waits rather than
+dialling over the first. A call that cannot get a port within 5 seconds errors.
+
+`itemStorage` and `fluidStorage` name the chest or tank the node reads from. If you
+leave them out, the library infers one when exactly one non-transmitter inventory (or
+fluid container) is attached, and errors otherwise. Pointing them at a transmitter is
+an error.
+
+## Boot and recovery
+
+- `bootstrap.lua` fetches `/lua/factory.lua` on every boot and writes it only if it
+  changed. If the server is down it logs that and uses the cached copy; if there is no
+  cached copy it stops with an error.
+- Fetched text is compiled with `load()` before it is written over the cache, so an
+  error page or captive portal cannot replace a working library.
+- `shell.run` is used for the node program; if the program errors, the bootstrap
+  waits 5 s, retries the library fetch and starts it again. Press `Ctrl+T` to stop
+  everything and get a shell.
+- The library refuses to run against a server whose `protocol` differs from its own,
+  so a stale copy on a computer shows up as a clear error at `node:start()` rather
+  than as wrong numbers in the ledger.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| `bootstrap: set CONFIG.token to the server's FACTORY_API_KEY` | You did not edit CONFIG.token, or it is shorter than 16 characters. |
+| `the API key was refused (HTTP 401); check CONFIG.token` | Wrong key in `CONFIG.token`. |
+| `Domain not permitted` | The Minecraft server's `http.rules` does not allow the factory host. |
+| `could not reach the factory server: ...` | Wrong URL, server not running, or the machine cannot reach the port. `node:start()` retries 5 times, 3 s apart, then errors and bootstrap restarts it. |
+| `no ender transmitter attached to computer N` | The transmitter is not adjacent to the computer, or Create: Ender Transmission is not installed. `peripherals` in the shell lists what the computer sees. |
+| `right is not a ... . Set itemStorage ...` | `itemStorage` names something that is not a chest, or names a transmitter, or there are two chests and you left it out. |
+| `ignoring left: not an item or fluid buffer` | Normal for an energy transmitter. Logged, not used. |
+| `this node has no item port (transmitter)` | You asked for an item move but the only transmitter is a fluid or energy one. |
+| `timed out waiting for a free item port` | Another coroutine held the only port for more than 5 s. |
+| `protocol mismatch: this library speaks 1, the server speaks ...` | The server was upgraded; `reboot` the computer to re-fetch. |
+| `that transfer belongs to another node` | Two computers share an `id`. Make node ids unique. |
+| Store returns 0 forever | `app.cli stock <item>`: if `available` is fine, the factory has no room (`app.cli bins` shows full bins) and you need more bins or to move items out; if the item has never been stored, check the node id is the one you think it is. |
