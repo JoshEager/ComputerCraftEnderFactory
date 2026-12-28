@@ -6,7 +6,7 @@
 - Every endpoint except `GET /health` requires the header `X-API-Key`. A missing or
   wrong key is `401 {"detail": "missing or invalid X-API-Key"}`. The interactive docs
   at `/docs` load without a key but show only the API shape.
-- Bodies and replies are JSON, except `GET /lua/factory.lua`, which is plain Lua text.
+- Bodies and replies are JSON, except the `/lua/` file route, which is plain Lua text.
 - Every successful reply carries `ok: true`, `protocol` (currently `1`) and `time`
   (server epoch seconds), plus the fields below. A node refuses a reply whose
   `protocol` differs from its own.
@@ -32,7 +32,7 @@
 | Method | Path | Body / query | Reply adds |
 | --- | --- | --- | --- |
 | GET | `/health` | | `version`. No key needed. |
-| GET | `/lua/factory.lua` | | plain text of `lua/factory.lua`. |
+| GET | `/lua/{name}` | | plain text of `<FACTORY_LUA_DIR>/<name>`. `name` is one flat `.lua` file name: `factory.lua`, `bootstrap.lua`, `farm_node.lua`, or your own. 404 for anything else, 401 without the key. Not part of the JSON protocol. |
 | POST | `/api/hello` | `{node, protocol, label?, ports: [{name, kind}]}` | `node`, `null: {channel, password}`, `audits` |
 | POST | `/api/heartbeat` | `{node}` | `node`, `audits` |
 | POST | `/api/take` | `{node, kind?, item, count}` | `grant`, `audits` |

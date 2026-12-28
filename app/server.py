@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import time
 from collections.abc import Iterator
 from typing import Any, Literal
@@ -22,6 +23,8 @@ from .db import connect, init_db, write_tx
 
 NODE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
 ITEM_ID = r"^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+#: A downloadable program in FACTORY_LUA_DIR. One path segment, no leading dot, .lua only.
+LUA_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\.lua$")
 Kind = Literal["item", "fluid"]
 
 
@@ -102,11 +105,19 @@ def create_app(settings: Settings) -> FastAPI:
     def health() -> dict[str, Any]:
         return {"ok": True, "protocol": PROTOCOL_VERSION, "version": __version__}
 
-    @app.get("/lua/factory.lua", dependencies=[Depends(auth)], response_class=PlainTextResponse)
-    def lua_library() -> PlainTextResponse:
-        path = settings.lua_dir / "factory.lua"
-        if not path.is_file():
-            raise HTTPException(status_code=500, detail=f"node library missing at {path}")
+    @app.get("/lua/{name}", dependencies=[Depends(auth)], response_class=PlainTextResponse)
+    def lua_file(name: str) -> PlainTextResponse:
+        """Any .lua file in FACTORY_LUA_DIR: factory.lua, bootstrap.lua, farm_node.lua, yours.
+
+        One flat directory, flat names, no path separators: the name is checked against
+        LUA_NAME and the resolved path has to sit directly in the directory, so nothing
+        outside it can be read through this route even by a crafted URL.
+        """
+        if not LUA_NAME.fullmatch(name):
+            raise HTTPException(status_code=404, detail=f"no lua file named {name!r}")
+        path = settings.lua_dir / name
+        if path.resolve().parent != settings.lua_dir.resolve() or not path.is_file():
+            raise HTTPException(status_code=404, detail=f"no lua file named {name!r}")
         return PlainTextResponse(path.read_text(encoding="utf-8"), media_type="text/plain; charset=utf-8")
 
     @app.post("/api/hello")

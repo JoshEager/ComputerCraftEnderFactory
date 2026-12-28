@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
-from .conftest import API_KEY, HEADERS
+from .conftest import API_KEY, HEADERS, LUA_DIR
 
 IRON = "minecraft:iron_ingot"
 SWORD = "minecraft:iron_sword"
@@ -81,6 +82,31 @@ def test_lua_library_is_served_behind_the_key(client: TestClient) -> None:
     response = client.get("/lua/factory.lua", headers=HEADERS)
     assert response.status_code == 200
     assert "M.PROTOCOL = 1" in response.text
+
+
+@pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])
+def test_every_program_in_the_lua_dir_is_downloadable(client: TestClient, name: str) -> None:
+    """A computer has to be able to fetch bootstrap.lua and the node programs, not just
+    the library: that is the whole install path in docs/nodes.md."""
+    assert client.get(f"/lua/{name}").status_code == 401
+    response = client.get(f"/lua/{name}", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.text == (LUA_DIR / name).read_text(encoding="utf-8")
+
+
+def test_the_lua_route_refuses_anything_but_a_flat_lua_name(client: TestClient) -> None:
+    """It serves one directory of .lua files and nothing else: no traversal, no other
+    extensions, no subdirectories, no dotfiles."""
+    for path in (
+        "/lua/../app/config.py",
+        "/lua/..%2Fapp%2Fconfig.py",
+        "/lua/factory.py",
+        "/lua/.env",
+        "/lua/nope.lua",
+        "/lua/sub/nested.lua",
+        "/lua/",
+    ):
+        assert client.get(path, headers=HEADERS).status_code == 404, path
 
 
 # ---------------------------------------------------------------------------- hello

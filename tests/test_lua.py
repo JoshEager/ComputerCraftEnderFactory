@@ -89,12 +89,13 @@ def test_node_library_against_the_server(lua: Any, client) -> None:
     assert {"test-node", "fluid-node"} <= nodes
 
 
-def test_the_library_served_over_http_is_the_file_on_disk(client) -> None:
-    response = client.get("/lua/factory.lua", headers=HEADERS)
+@pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])
+def test_every_lua_file_served_over_http_is_the_file_on_disk(client, name: str) -> None:
+    response = client.get(f"/lua/{name}", headers=HEADERS)
     assert response.status_code == 200
-    assert response.text == (ROOT / "lua" / "factory.lua").read_text(encoding="utf-8")
-    assert client.get("/lua/factory.lua", headers={"X-API-Key": "wrong"}).status_code == 401
-    assert client.get("/lua/factory.lua").status_code == 401, "the library is behind the API key too"
+    assert response.text == (ROOT / "lua" / name).read_text(encoding="utf-8")
+    assert client.get(f"/lua/{name}", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get(f"/lua/{name}").status_code == 401, "the lua files are behind the API key too"
 
 
 @pytest.mark.parametrize("name", ["factory.lua", "bootstrap.lua", "farm_node.lua"])

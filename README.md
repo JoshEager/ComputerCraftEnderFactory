@@ -39,8 +39,9 @@ the download of `factory.lua`.
 On each ComputerCraft computer, with an ender transmitter and a chest attached to it:
 
 ```sh
-# in the computer: paste lua/bootstrap.lua as /startup.lua and set CONFIG.token,
-# CONFIG.url, and the storage side; then put lua/farm_node.lua there as /node.lua
+# in the computer: fetch /lua/bootstrap.lua as /startup.lua (docs/nodes.md has the
+# one-liner) and set CONFIG.token, CONFIG.url and the storage side; then fetch
+# /lua/farm_node.lua as /node.lua the same way
 ```
 
 `bootstrap.lua` fetches the library, runs the node program, and restarts it if it
@@ -61,8 +62,8 @@ uv run python -m app.cli audits     # corrections, including after a node died m
 | Path | What it is |
 | --- | --- |
 | `lua/factory.lua` | The node library. Served at `GET /lua/factory.lua`; do not edit on the computer. |
-| `lua/bootstrap.lua` | The per-computer startup file: fetches the library, runs the node program. |
-| `lua/farm_node.lua` | Example producer node. |
+| `lua/bootstrap.lua` | The per-computer startup file: fetches the library, runs the node program. Served at `GET /lua/bootstrap.lua`. |
+| `lua/farm_node.lua` | Example producer node. Served at `GET /lua/farm_node.lua`. |
 | `app/server.py` | HTTP routes, auth, request and response shapes. |
 | `app/ledger.py` | The ledger: allocation, reservations, settling, audits. |
 | `app/db.py` | SQLite schema and connection setup. |

@@ -36,7 +36,7 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 | --- | --- | --- |
 | `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every request, including the library download. |
 | `FACTORY_DB_PATH` | `<repo>/data/factory.sqlite3` | SQLite file. Created on first run, directories included. |
-| `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/factory.lua` reads from. |
+| `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/{name}` reads from. Every `.lua` file directly in this directory is downloadable, so a new node program can be added by dropping the file there. |
 | `FACTORY_NULL_CHANNEL` | `1` | Channel of the null address. |
 | `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. Must be 1 to 16 characters; the server refuses to start otherwise. The allocator will not hand this password out. |
 | `FACTORY_RESERVATION_TTL` | `30` | Seconds a reservation is valid. |

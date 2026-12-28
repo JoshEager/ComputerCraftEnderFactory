@@ -28,9 +28,16 @@ local r = http.get("http://192.168.1.50:8000/lua/bootstrap.lua", { ["X-API-Key"]
 local f = fs.open("startup.lua", "w") f.write(r.readAll()) f.close() r.close()
 ```
 
-`wget` will not do, because it cannot send the `X-API-Key` header. The password box
-in the transmitter GUI caps at 16 characters for the same reason the server does; the
-API key is not subject to that limit, it just goes in a header.
+Every `.lua` file in the server's `FACTORY_LUA_DIR` is served at `/lua/<name>`, so
+`bootstrap.lua`, `factory.lua`, `farm_node.lua` and anything you add to that directory
+all come down the same way; it is a flat directory, and only `.lua` files directly in it
+are served. Check the reply before you write it, or just let the bootstrap do it later:
+`bootstrap.lua` fetches `factory.lua` itself on every boot.
+
+`wget` will not do, because it cannot send the `X-API-Key` header, and without the header
+the server answers `401`. The password box in the transmitter GUI caps at 16 characters
+for the same reason the server does; the API key is not subject to that limit, it just
+goes in a header.
 
 Then edit the CONFIG block at the top of `/startup.lua`:
 
@@ -67,9 +74,18 @@ local CONFIG = {
 }
 ```
 
-Fetch it the same way (`/lua/farm_node.lua` is not served; copy the file into the
-computer by editing it there, or serve it yourself if you want a fleet). It is yours
-to edit.
+Fetch it the same way, under the name the bootstrap expects (`program` in its CONFIG):
+
+```lua
+local r = http.get("http://192.168.1.50:8000/lua/farm_node.lua", { ["X-API-Key"] = "YOUR-KEY" })
+local f = fs.open("node.lua", "w") f.write(r.readAll()) f.close() r.close()
+```
+
+It is yours to edit: once it is on the computer, `node.lua` is your program, and editing
+it there is the normal way to run a variant. If you would rather keep a fleet on a
+server copy, put your variants in `FACTORY_LUA_DIR` and they are downloadable at
+`/lua/<name>.lua` with no server restart. Only `factory.lua` is fetched over the
+computer's copy on every boot, which is why that is the one file not to edit.
 
 Then `reboot`. On boot you should see:
 
