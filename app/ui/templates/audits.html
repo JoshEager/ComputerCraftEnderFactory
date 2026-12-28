@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Audits{% endblock %}
+
+{% block content %}
+<h1>Audits</h1>
+<p class="sub">
+  Reports from nodes that read a bin for real. <em>expected</em> is what the ledger held
+  before the audit, <em>actual</em> what the node found; the ledger is corrected to
+  <em>actual</em>, so a difference here is where the two had drifted apart.
+</p>
+
+<form class="limit" method="get" action="{{ url_for('audits') }}">
+  <label>show
+    <select name="limit" onchange="this.form.submit()">
+      {% for n in [25, 50, 100, 250] %}<option value="{{ n }}"{% if n == limit %} selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="ghost">Show</button>
+</form>
+
+<table>
+  <thead>
+    <tr>
+      <th class="num">#</th>
+      <th>when</th>
+      <th class="num">bin</th>
+      <th>node</th>
+      <th>reason</th>
+      <th>expected</th>
+      <th>actual</th>
+    </tr>
+  </thead>
+  <tbody id="rows">
+  {% for a in audits %}
+    <tr>
+      <td class="num">{{ a.id }}</td>
+      <td>{{ time_tag(a.ts) }}</td>
+      <td class="num">{{ a.bin_id }}</td>
+      <td class="mono">{{ a.node_id if a.node_id else '—' }}</td>
+      <td>{{ a.reason }}</td>
+      <td>{% if a.expected is not none %}<span class="mono small">{{ a.expected | contents }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if a.actual is not none %}<span class="mono small">{{ a.actual | contents }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">No audits yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="sub" id="stamp">loaded {{ time_tag(now()) }}</p>
+{% endblock %}

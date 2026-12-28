@@ -59,6 +59,26 @@ uv run python -m app.cli stock minecraft:iron_ingot
 uv run python -m app.cli audits     # corrections, including after a node died mid-move
 ```
 
+## Web UI
+
+The same views in a browser. One command runs the API and the UI together:
+
+```sh
+uv run python -m app.ui     # API on 127.0.0.1:8000, UI on 127.0.0.1:8001
+```
+
+Open the UI and paste the server's `FACTORY_API_KEY`; the UI has no password of its
+own. The key is checked against the server, kept in a signed, httpOnly session cookie
+and sent as `X-API-Key` on each page's requests. Pages are a stock lookup plus the
+bins, nodes, transfers and audits lists, and the lists refresh themselves every five
+seconds without reloading. Every page is a GET: the UI cannot change the ledger.
+
+The launcher starts the API in a background thread and the UI in the foreground; Ctrl-C
+stops both. If a factory server already answers `/health` on
+`FACTORY_HOST:FACTORY_PORT` it is left alone and used, and `FACTORY_UI_BACKEND_URL`
+points the UI at a server on another machine. `FACTORY_UI_HOST`, `FACTORY_UI_PORT` and
+`FACTORY_UI_SECRET` are described in `.env.example`.
+
 ## What is where
 
 | Path | What it is |
@@ -71,6 +91,7 @@ uv run python -m app.cli audits     # corrections, including after a node died m
 | `app/db.py` | SQLite schema and connection setup. |
 | `app/config.py` | `.env` handling and settings. |
 | `app/cli.py` | Admin CLI that reads the database directly. |
+| `app/ui/` | Flask admin UI (`python -m app.ui`), its templates and static files. |
 | `.env.example` | Every setting, with the two required ones and their defaults. |
 | `scripts/factory.service` | A systemd unit to adapt for running the server as a service. |
 | `tests/` | pytest suite, including `tests/test_lua.py`, which runs the Lua library against the real server. |

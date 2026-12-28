@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Server error{% endblock %}
+
+{% block content %}
+<h1>The factory server did not answer the way it should</h1>
+<p class="flash error">{{ message }}</p>
+<p class="sub">
+  Every page here is a thin pass-through to the factory server's <code>/api/</code>, so a
+  server that is down, at the wrong URL or behind a refused key fails all of them at once.
+</p>
+{% endblock %}

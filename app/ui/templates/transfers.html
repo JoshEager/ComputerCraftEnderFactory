@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Transfers{% endblock %}
+
+{% block content %}
+<h1>Transfers</h1>
+<p class="sub">
+  Every grant the server handed out, newest first. <span class="badge reserved">reserved</span>
+  means a node is still moving items; <span class="badge expired">expired</span> means it
+  never reported back and the bin queued for an audit.
+</p>
+
+<form class="limit" method="get" action="{{ url_for('transfers') }}">
+  <label>show
+    <select name="limit" onchange="this.form.submit()">
+      {% for n in [25, 50, 100, 250] %}<option value="{{ n }}"{% if n == limit %} selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="ghost">Show</button>
+</form>
+
+<table>
+  <thead>
+    <tr>
+      <th>created</th>
+      <th>transfer</th>
+      <th>node</th>
+      <th>op</th>
+      <th class="num">bin</th>
+      <th>item</th>
+      <th class="num">granted</th>
+      <th class="num">moved</th>
+      <th>status</th>
+      <th>expires</th>
+    </tr>
+  </thead>
+  <tbody id="rows">
+  {% for t in transfers %}
+    <tr>
+      <td>{{ time_tag(t.created_at) }}</td>
+      <td class="mono small">{{ t.id }}</td>
+      <td class="mono">{{ t.node_id }}</td>
+      <td>{{ t.op }}</td>
+      <td class="num">{{ t.bin_id }}</td>
+      <td class="mono">{{ t.item }} <span class="muted">{{ t.kind }}</span></td>
+      <td class="num">{{ t.granted }}</td>
+      <td class="num">{{ t.moved if t.moved is not none else '—' }}</td>
+      <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
+      <td>{{ time_tag(t.expires_at) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="10" class="muted">No transfers yet. They appear as nodes store and take.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="sub" id="stamp">loaded {{ time_tag(now()) }}</p>
+{% endblock %}

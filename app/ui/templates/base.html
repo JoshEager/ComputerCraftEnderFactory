@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Factory{% endblock %} · Ender Factory</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% if session.get('api_key') and page != 'login' %}
+<header class="bar">
+  <span class="brand">Ender Factory</span>
+  <nav>
+    {% for key, label in [("index", "Stock"), ("bins", "Bins"), ("nodes", "Nodes"), ("transfers", "Transfers"), ("audits", "Audits")] %}
+      <a href="{{ url_for(key) }}"{% if page == key %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="{{ url_for('logout') }}">
+    <button type="submit" class="ghost">Sign out</button>
+  </form>
+</header>
+{% endif %}
+
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <p class="flash {{ category }}">{{ message }}</p>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

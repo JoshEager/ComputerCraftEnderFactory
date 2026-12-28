@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Stock{% endblock %}
+
+{% block content %}
+<h1>Stock</h1>
+
+<section class="cards">
+  <a class="card" href="{{ url_for('nodes') }}"><span class="n">{{ summary.nodes }}</span><span class="k">nodes</span></a>
+  <a class="card" href="{{ url_for('bins') }}"><span class="n">{{ summary.active }}</span><span class="k">active bins</span></a>
+  <a class="card" href="{{ url_for('bins') }}"><span class="n">{{ summary.quarantined }}</span><span class="k">quarantined</span></a>
+  <a class="card" href="{{ url_for('bins') }}"><span class="n">{{ summary.retired }}</span><span class="k">retired</span></a>
+  <a class="card" href="{{ url_for('bins') }}"><span class="n">{{ summary.audits }}</span><span class="k">awaiting audit</span></a>
+</section>
+
+<section>
+  <form class="lookup" method="get" action="{{ url_for('index') }}">
+    <input type="text" name="item" value="{{ item }}" placeholder="minecraft:iron_ingot" aria-label="Item id" required>
+    <select name="kind" aria-label="Kind">
+      <option value="item"{% if kind == 'item' %} selected{% endif %}>item</option>
+      <option value="fluid"{% if kind == 'fluid' %} selected{% endif %}>fluid</option>
+    </select>
+    <button type="submit">Check stock</button>
+  </form>
+
+  {% if stock %}
+  <div class="result">
+    <div><span class="n">{{ stock.available }}</span><span class="k">available to take</span></div>
+    <div><span class="n">{{ stock.stored }}</span><span class="k">stored in active bins</span></div>
+    <p class="sub">
+      <code>{{ item }}</code> ({{ kind }}). <strong>available</strong> is what a consumer
+      would get right now; <strong>stored</strong> also counts what is reserved by a take
+      that has not reported back yet.
+    </p>
+  </div>
+  {% elif stock_error %}
+  <p class="flash error">{{ stock_error }}</p>
+  {% endif %}
+</section>
+{% endblock %}
