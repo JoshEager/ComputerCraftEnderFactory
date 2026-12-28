@@ -8,9 +8,11 @@
 --- The loop is deliberately dumb: look in the chest, hand over up to `batch` of the
 --- item, go back to sleep. Two things make that safe:
 ---
----   * node:store() asks the server how much room there is before touching a
----     transmitter, and returns what it actually moved, so an overfull factory costs
----     this loop nothing but a wasted pass.
+---   * node:store() asks the server for room before touching a transmitter, and
+---     returns what it actually moved. The server allocates a fresh bin rather than
+---     refusing a store for lack of space, so a pass that moves nothing means the
+---     ledger picked a bin fuller than it thought (that miss teaches it the real cap)
+---     or the chest holds no ender pearl; either way it costs this loop one pass.
 ---   * between passes every transmitter is parked on the null address, so a hopper
 ---     still pushing into the block while the program sleeps drops its items into a
 ---     mailbox nobody reads. Nothing lands in the ledger by accident.
@@ -70,8 +72,9 @@ while true do
             if moved > 0 then
                 status(("stored %d %s (chest: %d)"):format(moved, CONFIG.item, waiting - moved))
             else
-                -- Nothing moved: the factory has no room, or no bin for this item yet.
-                status(("no room for %s right now; %d waiting"):format(CONFIG.item, waiting))
+                -- Nothing moved: the bin the ledger picked was fuller than it thought, or
+                -- the chest holds none of the configured item. Either way, next pass.
+                status(("nothing moved for %s; %d waiting"):format(CONFIG.item, waiting))
             end
         elseif pass % 15 == 0 then
             -- quiet pass: tell the server we are alive and take any audit it has for us

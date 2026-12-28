@@ -3,17 +3,22 @@
 ## Conventions
 
 - Base URL is wherever you run the server, e.g. `http://192.168.1.50:8000`.
-- Every endpoint except `GET /health` requires the header `X-API-Key`. A missing or
-  wrong key is `401 {"detail": "missing or invalid X-API-Key"}`. The interactive docs
-  at `/docs` load without a key but show only the API shape.
+- Every `/api/` endpoint and the `/lua/` file route require the header `X-API-Key`. A
+  missing or wrong key is `401 {"detail": "missing or invalid X-API-Key"}`. `GET
+  /health` and FastAPI's own docs routes (`/docs`, `/redoc`, `/openapi.json`) load
+  without a key; the docs show only the API shape.
 - Bodies and replies are JSON, except the `/lua/` file route, which is plain Lua text.
-- Every successful reply carries `ok: true`, `protocol` (currently `1`) and `time`
-  (server epoch seconds), plus the fields below. A node refuses a reply whose
-  `protocol` differs from its own.
+- Every successful JSON reply except `GET /health` (which carries no `time`) carries
+  `ok: true`, `protocol` (currently `1`) and `time` (server epoch seconds), plus the
+  fields below. `GET /health` carries `ok`, `protocol` and `version` only. The library
+  compares the `protocol` in the `/api/hello` reply with its own and refuses to start
+  on a mismatch; it does not check the other replies.
 - Errors are `{"detail": "..."}` with a status: `400` for a bad request or a ledger
-  rule (unknown transfer, `moved` larger than granted, protocol mismatch), `404` for
-  an unknown bin or transfer, `409` for using another node's transfer or settling one
-  twice.
+  rule (`moved` larger than granted, a `kind` that does not match the bin, a `hello`
+  with the wrong protocol), `404` for an unknown bin, address or transfer, `409` for
+  another node's transfer or a transfer that is no longer reserved (settled twice, or
+  expired), `422` for a body that fails validation (bad id pattern, `count` or
+  `moved` out of range, missing field).
 - `node` is a node id: `[A-Za-z0-9][A-Za-z0-9_.-]*`, at most 64 characters.
 - `item` is a namespaced id: `[a-z0-9_.-]+:[a-z0-9_./-]+`, e.g. `minecraft:iron_ingot`.
   Fluids use the same field with the fluid id, e.g. `minecraft:water`.
@@ -22,7 +27,8 @@
   empty. Amounts in mB for fluids. Repeats of the same item are summed; zeros are
   dropped.
 - A grant is `{"transfer", "kind", "item", "qty", "channel", "password"}`, or `null`
-  when there is nothing to take or no room to store. `channel` is 1 to 10,
+  when there is nothing to take (a store always gets a grant: with no bin holding the
+  item and room, the server allocates a fresh bin). `channel` is 1 to 10,
   `password` at most 16 characters, opaque to the node: random today, whatever the
   server says, never parsed or compared by the library.
 - An audit handed to a node is `{"kind", "channel", "password"}`.
@@ -39,19 +45,21 @@
 | POST | `/api/store` | `{node, kind?, item, count}` | `grant`, `audits` |
 | POST | `/api/done` | `{node, transfer, moved, contents?, blocked?}` | `transfer`, `moved`, `bin: {kind, channel, password}` |
 | POST | `/api/audit` | `{node, kind, channel, password, contents}` | `bin: {kind, channel, password}` |
-| GET | `/api/stock?item=&kind=` | | `available`, `stored` |
-| GET | `/api/bins` | | `bins` |
-| GET | `/api/nodes` | | `nodes` |
-| GET | `/api/transfers?limit=` | 1 to 500, default 50 | `transfers` |
-| GET | `/api/audits?limit=` | 1 to 500, default 50 | `audits` |
+| GET | `/api/stock?item=&kind=` | | `kind`, `item`, `available`, `stored` |
+| GET | `/api/bins` | | `bins`: `id`, `kind`, `channel`, `password`, `state`, `audit_requested`, `contents` (non-zero only), `cap` (learned, or null), `created_at`, `updated_at` |
+| GET | `/api/nodes` | | `nodes`: `id`, `label`, `ports`, `created_at`, `last_seen` |
+| GET | `/api/transfers?limit=` | 1 to 500, default 50 | `transfers`: the `transfers` rows, newest first |
+| GET | `/api/audits?limit=` | 1 to 500, default 50 | `audits`: `id`, `ts`, `bin_id`, `node_id`, `reason`, `expected`, `actual`, newest first |
 
 Notes:
 
 - `POST /api/hello` is registration and is idempotent. A wrong `protocol` is `400`
   with a message telling you to re-fetch the library. `ports` are the transmitters the
-  node found, with `kind` `"item"`, `"fluid"` or `"unknown"` (the energy transmitter is
-  reported as `unknown` and ignored). The reply's `null` is the address every idle
-  port should sit on, so the node never needs to be configured with it.
+  node found, with `kind` `"item"` or `"fluid"`; the library skips the energy
+  transmitter before `hello`, so it is never reported (the server accepts any `kind`
+  up to 16 characters and only ever uses `item` and `fluid`). The reply's `null` is the
+  address every idle port should sit on, so the node never needs to be configured with
+  it.
 - `POST /api/take` picks the bin with the most of the item that is not already
   reserved, and grants `min(count, available)`. `POST /api/store` picks the fullest
   active bin that already holds the item and has room, else an empty active bin, else
@@ -62,10 +70,13 @@ Notes:
   still dialled to the bin. `blocked: true` means "I could have moved more but the bin
   would not take it" and is only meaningful for stores: it teaches the ledger the real
   capacity of that item in that bin. Sending `done` for a transfer twice, or for
-  another node's transfer, is `409`.
-- `POST /api/audit` applies a snapshot the server did not specifically ask for as well,
-  as long as the address exists. It 404s on an unknown address and 400s if `kind` does
-  not match the bin's kind.
+  another node's transfer, or after the reservation expired, is `409`.
+- `POST /api/audit` applies a snapshot the server did not specifically ask for as
+  well, as long as the address exists and the bin is not retired. It 404s on an
+  unknown address and 400s if `kind` does not match the bin's kind. A report against a
+  retired bin is not applied: it is filed in `audits` as `audit-unsettled` and the
+  bin's contents are left alone. The same happens when another reservation is open on
+  the bin. Either way the report clears `audit_requested` on the bin.
 - `GET /api/stock` counts only bins in state `active`: `available` subtracts open take
   reservations, `stored` does not.
 

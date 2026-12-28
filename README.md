@@ -34,8 +34,8 @@ cp .env.example .env
 uv run python -m app            # serves on 127.0.0.1:8000 by default
 ```
 
-The API key is the only secret. Every request carries it as `X-API-Key`, including
-the download of `factory.lua`.
+The API key is the only secret. Every `/api/` request and the download of `factory.lua`
+carries it as `X-API-Key`; only `GET /health` and FastAPI's own docs pages do not.
 
 On each ComputerCraft computer, with an ender transmitter and a chest attached to it:
 
@@ -71,6 +71,8 @@ uv run python -m app.cli audits     # corrections, including after a node died m
 | `app/db.py` | SQLite schema and connection setup. |
 | `app/config.py` | `.env` handling and settings. |
 | `app/cli.py` | Admin CLI that reads the database directly. |
+| `.env.example` | Every setting, with the two required ones and their defaults. |
+| `scripts/factory.service` | A systemd unit to adapt for running the server as a service. |
 | `tests/` | pytest suite, including `tests/test_lua.py`, which runs the Lua library against the real server. |
 | `docs/architecture.md` | How the ledger, reservations, the null address and audits fit together. |
 | `docs/protocol.md` | HTTP API and Lua library reference. |
@@ -99,7 +101,7 @@ already holds it, or in an empty one, or in a freshly allocated bin. Nodes repor
 `moved` plus a snapshot of the bin taken while still dialled to it, and the snapshot
 replaces the ledger's numbers whenever no other reservation is open on that bin.
 Reservations expire after 30 seconds; an expired reservation flags the bin for an
-audit, and the next node that talks to the server with a free port of the right kind is
-asked to read the bin for real. Every
-idle transmitter sits on a designated null address that is never allocated, so a
-hopper pushing into an idle transmitter cannot accidentally feed a live bin.
+audit, and the next node that talks to the server and has a port of the right kind is
+asked to read the bin for real. Every idle transmitter sits on a designated null
+address that is never allocated, so a hopper pushing into an idle transmitter cannot
+accidentally feed a live bin.

@@ -32,7 +32,7 @@ of channels between paired machines.
 | --- | --- |
 | node | One ComputerCraft computer, identified by a name it chooses at boot. |
 | port | One ender transmitter attached to a node, of kind `item` or `fluid`. |
-| bin | An allocated `(channel, password)` plus one item type and a count. Bins are the ledger's unit of storage. |
+| bin | An allocated `(channel, password)` plus what it holds: normally one item type and a count. Bins are the ledger's unit of storage. |
 | address | The `(channel, password)` pair. Allocated at random by the server, never reused. |
 | transfer | A reservation: node X may move up to N of item I via bin B, until time T. |
 | audit | A node's report of what a bin really contains, usually because the server asked. |
@@ -95,7 +95,7 @@ node                                    server
 POST /api/take   {node, kind, item, count}
                                         reserve qty <= count from the bin that has the most
                                         of this item (and has it unreserved)
-                     <- {grant: {transfer, channel, password, qty}, audits: [...]}
+                     <- {grant: {transfer, kind, item, qty, channel, password}, audits: [...]}
 
 dial(port, channel, password)
 moved = pushItems / pullItems ...      (the real modality of the move)
@@ -141,25 +141,27 @@ shared buffer. Nothing breaks: the ledger only counts what each reported moving,
 the final snapshot reconciles. What the server will not do is let two reservations
 overdraw the same items: `reserved_take` is subtracted from the bin's amount before a
 take is granted, and `reserved_store` is subtracted from its room before a store is
-granted. Those two sums are computed per item and per bin, so the guarantee is "the
-ledger never grants more than it has".
+granted. Open take reservations are summed per bin and item, open store reservations
+per bin, so the guarantee is "the ledger never grants more than it has".
 
 ## Capacity other than 576
 
 The 9-slot limit is not always 576 items. Unstackables cap a bin at 9, 16-stackables
 at 144. The server cannot see stack sizes, so it starts by assuming the default
-capacity (`FACTORY_ITEM_BIN_CAPACITY`, 1000 for fluids) and learns:
+capacity (`FACTORY_ITEM_BIN_CAPACITY` for items, `FACTORY_FLUID_BIN_CAPACITY` for
+fluids) and learns:
 
 - the node reports `blocked: true` on a store when it had more to move and the bin
   would not take it,
 - the server records the bin's current amount for that item as that item's cap for
-  that bin (the `cap` column in `bin_items`),
+  that bin (the `cap` column in `bin_items`, kept at the highest value seen so far),
 - future store grants to that bin are limited to the cap.
 
 The cost is one wasted reservation per new bin: the first store of swords to a fresh
-bin is granted 576, 9 move, and the shortfall teaches the cap. A store that asks for
-exactly what fits (`node:store("minecraft:iron_sword", 9)`) moves 9, reports no
-shortfall, and teaches nothing; the next store to that bin will. A bin that holds a
+bin is granted what was asked (the ledger thinks up to 576 fit), at most 9 move, and
+the shortfall teaches the cap. A store that asks for exactly what fits
+(`node:store("minecraft:iron_sword", 9)`) moves 9, reports no shortfall, and teaches
+nothing; the next store to that bin will. A bin that holds a
 different item is never mixed, so caps stay a property of one item in one bin.
 
 ## Expiry and audits
@@ -173,20 +175,23 @@ Expired reservations are swept lazily, at the start of any state-changing reques
 the bin: the ledger no longer knows whether the items moved.
 
 Any node whose registered ports include the right kind is then given that bin on its
-next `hello`, `heartbeat`, `take` or `store` reply, in an `audits` list. The node
-dials the address, reads all 9 slots with `list()` (or `tanks()` for fluid), dials
-null, and POSTs the snapshot to `/api/audit`. That path *always* replaces the ledger
-if no reservation is open on the bin; if one is, the report is filed with reason
-`audit-unsettled` and the flag is cleared anyway, because by the next audit the open
-reservation will have settled.
+next `hello`, `heartbeat`, `take` or `store` reply, in an `audits` list, at most 3 at
+a time in bin id order (`claim_audits` has `limit = 3`). The node dials the address,
+reads all 9 slots with `list()` (or `tanks()` for fluid), dials null, and POSTs the
+snapshot to `/api/audit`. That path replaces the ledger when no reservation is open
+on the bin and the bin is not retired; if a reservation is open (or the bin is
+retired) the report is filed with reason `audit-unsettled` and the ledger is left
+alone. Either way the flag is cleared: the open reservation will have settled by the
+next audit, and a retired bin is never offered again.
 
 An audit handed to a node that never answers is re-offered after
 `FACTORY_AUDIT_RECLAIM_AFTER` (300 s), so a crashed node cannot swallow the request.
 Retired bins are never audited.
 
-A fluid bin whose audit reports two different fluids is set to `quarantined`: a
-1000 mB tank cannot hold two fluids, so the ledger is no longer describing anything
-real. `app.cli activate` puts it back once a human has looked.
+A fluid bin whose snapshot (from an audit, or from a `done`) reports two different
+fluids is set to `quarantined`: a 1000 mB tank cannot hold two fluids, so the ledger
+is no longer describing anything real. `app.cli activate` puts it back once a human
+has looked.
 
 ## What the ledger cannot see
 

@@ -39,14 +39,18 @@ the computer's own disk, rooted at `/`, which is where the shell starts.
 | `lua/bootstrap.lua` | `GET /lua/bootstrap.lua` | `/startup.lua` | you, once (step 1) |
 | `lua/farm_node.lua` | `GET /lua/farm_node.lua` | `/node.lua` | you, once (step 2) |
 
-Every computer gets the same three files; only the CONFIG values differ, and `id` has
-to be unique per computer or the server rejects the second node with `that transfer
-belongs to another node`. The names `node.lua` and `factory.lua` are not magic: they
-are `program` and `library` in `/startup.lua`'s CONFIG.
+Every computer gets the same three files; only the CONFIG values differ. `id` has to be
+unique per computer because the server keys nodes by it: two computers sharing an id
+are one node as far as the ledger is concerned, the last `hello` overwrites the
+other's ports and label, and their transfers show up under the same row. The names
+`node.lua` and `factory.lua` are only what `program` and `library` in
+`/startup.lua`'s CONFIG say they are.
 
 A correct layout shows up in the boot output: `[bootstrap] library updated: factory.lua`
-means `/factory.lua` was fetched, and `[factory] node iron-farm online with 1 port(s)`
-means `/node.lua` loaded, found the library beside it, and reached the server.
+means `/factory.lua` was fetched, and `[node] node iron-farm online with 1 port(s)`
+means `/node.lua` loaded, found the library beside it, and reached the server. (`[node]`
+is the prefix `farm_node.lua` gives `factory.new`'s `log`; the library's default prefix
+is `[factory]`.)
 
 ## 1. Put bootstrap.lua on the computer as startup.lua
 
@@ -66,9 +70,9 @@ are served. Check the reply before you write it, or just let the bootstrap do it
 `bootstrap.lua` fetches `factory.lua` itself on every boot.
 
 `wget` will not do, because it cannot send the `X-API-Key` header, and without the header
-the server answers `401`. The password box in the transmitter GUI caps at 16 characters
-for the same reason the server does; the API key is not subject to that limit, it just
-goes in a header.
+the server answers `401`. The 16-character cap on transmitter passwords is the mod's,
+and the server's own password cap is the same number for that reason; none of that
+applies to the API key, which just goes in a header and has no such limit.
 
 Then edit the CONFIG block at the top of `/startup.lua`:
 
@@ -135,7 +139,7 @@ Then `reboot`. On boot you should see:
 
 ```
 [bootstrap] library updated: factory.lua
-[factory] node iron-farm online with 1 port(s)
+[node] node iron-farm online with 1 port(s)
 ```
 
 From the server, `uv run python -m app.cli nodes` should now list it, and
@@ -147,8 +151,13 @@ something.
 - `node:store(item, n)` asks the server for room, dials the bin it is given, pulls
   from the chest into the transmitter, dials the null address again, and reports what
   moved. The return value is how many items actually left the chest.
-- If the factory is full, `store` returns 0 and the loop simply tries again next pass.
-- Every 15 idle passes it sends a heartbeat, which is also how it receives audits.
+- A store is never refused for lack of space: with no bin holding the item and room,
+  the server allocates a fresh one. So `store` returns 0 only when the chest has none
+  of `item` (check the item id and `itemStorage`), or when the bin it was given was
+  fuller than the ledger thought and took nothing, in which case the loop prints
+  `nothing moved for ...` and tries again next pass.
+- On every 15th pass, if the chest is empty, it sends a heartbeat, which is also how it
+  receives audits. A busy farm talks to the server constantly anyway.
 - The whole pass is wrapped in `pcall`: a dead network or a broken transmitter prints
   an error and the loop continues. `bootstrap.lua` restarts the program if it stops for
   any other reason.
@@ -183,7 +192,9 @@ end
 `take` returns as soon as it has moved what it asked for or the factory ran out, so a
 consumer that wants to stay busy can loop on it. An empty result means either no bin
 holds the item or all of it is reserved by another consumer right now; `node:available`
-tells you which (it counts only what is not reserved).
+returns the unreserved figure, which is 0 in both cases, so to tell them apart run
+`uv run python -m app.cli stock <item>` (or `GET /api/stock`), where `stored` is the
+total and `available` is what is left after reservations.
 
 ## Several transmitters on one computer
 
@@ -216,17 +227,18 @@ an error.
 
 | Symptom | Likely cause |
 | --- | --- |
-| `bootstrap: set CONFIG.token to the server's FACTORY_API_KEY` | You did not edit CONFIG.token, or it is shorter than 16 characters. |
-| `the API key was refused (HTTP 401); check CONFIG.token` | Wrong key in `CONFIG.token`. The GET of `factory.lua` carries the token baked in by the server, so a key mismatch on an API call after a key change can instead show up as a 401 from the node itself until you `reboot`. |
+| `bootstrap: set CONFIG.token to the server's FACTORY_API_KEY` | CONFIG.token is not a string, is shorter than 16 characters, or still contains `PASTE`. |
+| `the API key was refused (HTTP 401); check CONFIG.token` | The bootstrap's fetch of `/lua/factory.lua` was refused: `CONFIG.token` is not the server's `FACTORY_API_KEY`, most likely because the key in `.env` was changed and `startup.lua` still has the old one. |
+| `server returned 401: missing or invalid X-API-Key` | The node's own calls were refused. Usually the same key change, with `/factory.lua` still carrying the old key the server baked in on an earlier boot: update `CONFIG.token` in `startup.lua` and `reboot`. |
 | `Domain not permitted` | The Minecraft server's `http.rules` does not allow the factory host. |
-| `could not reach the factory server: ...` | Wrong URL, server not running, or the machine cannot reach the port. Check `FACTORY_PUBLIC_URL` in the server's `.env` first: that, not `FACTORY_HOST`, is what gets baked into the library the computers fetch. `node:start()` retries 5 times, 3 s apart, then errors and bootstrap restarts it. |
+| `could not reach the factory server: ...` | Wrong URL, server not running, or the machine cannot reach the port. Check `FACTORY_PUBLIC_URL` in the server's `.env` first: that, not `FACTORY_HOST`, is what gets baked into the library the computers fetch. `node:start()` tries 5 times, 3 s apart, then errors and bootstrap restarts it. |
 | `factory.new: url is required (the served factory.lua carries it; ...)` | You are running the repository copy of `factory.lua`, which has `SERVER_DEFAULTS = nil`. Boot through `bootstrap.lua`, or pass `url` and `token` to `factory.new`. |
 | `raw.githubusercontent.com`-style fetch of `factory.lua` | A library fetched from anywhere but your own server has no baked defaults. Fetch it from `/lua/factory.lua`. |
 | `no ender transmitter attached to computer N` | The transmitter is not adjacent to the computer, or Create: Ender Transmission is not installed. `peripherals` in the shell lists what the computer sees. |
-| `right is not a ... . Set itemStorage ...` | `itemStorage` names something that is not a chest, or names a transmitter, or there are two chests and you left it out. |
+| `no item peripheral; set itemStorage in factory.new{...}`, or `2 item peripherals (left, right); set itemStorage ...`, or `itemStorage = "right" is an ender transmitter, not a chest or tank` | `itemStorage` is missing while there is not exactly one chest, or it names a transmitter. Give it the side of a chest or tank. |
 | `ignoring left: not an item or fluid buffer` | Normal for an energy transmitter. Logged, not used. |
 | `this node has no item port (transmitter)` | You asked for an item move but the only transmitter is a fluid or energy one. |
 | `timed out waiting for a free item port` | Another coroutine held the only port for more than 5 s. |
 | `protocol mismatch: this library speaks 1, the server speaks ...` | The server was upgraded; `reboot` the computer to re-fetch. |
-| `that transfer belongs to another node` | Two computers share an `id`. Make node ids unique. |
-| Store returns 0 forever | `app.cli stock <item>`: if `available` is fine, the factory has no room (`app.cli bins` shows full bins) and you need more bins or to move items out; if the item has never been stored, check the node id is the one you think it is. |
+| `that transfer belongs to another node` | A `done` arrived for a transfer the server granted to a different node id: the node's `id` changed between the grant and the settle, or a hand-written program reused a transfer id. It is not what a duplicate id produces; two computers with the same id are silently treated as one node. |
+| Store returns 0 forever | The node's chest holds none of `CONFIG.item`, so `store` never asks the server: check the item id spelling in CONFIG and that `itemStorage` is the side the farm feeds. `app.cli bins` shows what the ledger holds; `app.cli stock <item>` what is available and stored. |

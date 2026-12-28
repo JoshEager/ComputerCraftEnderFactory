@@ -8,8 +8,10 @@
     uv run python -m app.cli retire 7        # stop allocating bin 7, keep the history
     uv run python -m app.cli activate 7      # undo retire / quarantine
 
-Reads FACTORY_DB_PATH (and .env) the same way the server does; the API key is not
-needed because this talks to the database directly.
+Reads FACTORY_DB_PATH (and .env) the same way the server does, including its checks:
+FACTORY_API_KEY and FACTORY_PUBLIC_URL have to be present and valid in .env or the
+environment, because Settings.from_env validates the whole configuration. No HTTP
+request is made and the key is never used; this talks to the database directly.
 """
 
 from __future__ import annotations

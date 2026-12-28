@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS audits (
 
 
 def connect(path: Path) -> sqlite3.Connection:
-    """Open a connection. Caller closes it (see `open_db` in the server)."""
+    """Open a connection. Caller closes it (the server's `get_conn` dependency does)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
     conn.row_factory = sqlite3.Row

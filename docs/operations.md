@@ -12,7 +12,7 @@ uv run python -m app
 `uv run python -m app` reads `.env`, refuses to start if `FACTORY_API_KEY` is missing
 or shorter than 16 characters, or if `FACTORY_PUBLIC_URL` is missing, creates the schema
 if needed and serves on `127.0.0.1:8000`. `FACTORY_HOST` and `FACTORY_PORT` change that. Run
-`uv run python -m app.cli` for the admin views described below.
+`uv run python -m app.cli <command>` for the admin views described below.
 
 Test with:
 
@@ -20,6 +20,9 @@ Test with:
 curl -s http://127.0.0.1:8000/health
 curl -s -H "X-API-Key: $FACTORY_API_KEY" http://127.0.0.1:8000/api/bins
 ```
+
+(The second one needs `FACTORY_API_KEY` in your shell; the server reads `.env`, but a
+plain shell does not.)
 
 By default it listens on loopback only. That is deliberate: the key is a single shared
 secret and it travels in a plain header. To reach it from the Minecraft server, either
@@ -34,12 +37,12 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every request, including the library download. Also baked into the copy of `factory.lua` the server serves, next to `FACTORY_PUBLIC_URL`, as the `SERVER_DEFAULTS` line; see below. |
+| `FACTORY_API_KEY` | none, required | Shared secret. `X-API-Key` on every `/api/` request and on the library download. Also baked into the copy of `factory.lua` the server serves, next to `FACTORY_PUBLIC_URL`, as the `SERVER_DEFAULTS` line; see below. |
 | `FACTORY_PUBLIC_URL` | none, required | The address nodes dial, e.g. `http://192.168.1.50:8000`, no trailing slash. Must be `http://` or `https://` and has to be reachable from the Minecraft server, so not `127.0.0.1` unless the computers run there. Not the same thing as `FACTORY_HOST`, which is only where this process listens. Baked into the served library. |
 | `FACTORY_DB_PATH` | `<repo>/data/factory.sqlite3` | SQLite file. Created on first run, directories included. |
-| `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/{name}` reads from. Every `.lua` file directly in this directory is downloadable, so a new node program can be added by dropping the file there. |
+| `FACTORY_LUA_DIR` | `<repo>/lua` | Where `GET /lua/{name}` reads from. Every `.lua` file directly in this directory is downloadable, so a new node program can be added by dropping the file there. Names must be letters, digits, `_` and `-` ending in `.lua`; subdirectories are not served. |
 | `FACTORY_NULL_CHANNEL` | `1` | Channel of the null address. |
-| `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. Must be 1 to 16 characters; the server refuses to start otherwise. The allocator will not hand this password out. |
+| `FACTORY_NULL_PASSWORD` | `null` | Password of the null address. At most 16 characters; a longer value stops the server at startup (an empty value is read as unset and falls back to `null`). The allocator will not hand this password out. |
 | `FACTORY_RESERVATION_TTL` | `30` | Seconds a reservation is valid. |
 | `FACTORY_ITEM_BIN_CAPACITY` | `576` | Assumed item capacity of a fresh bin, before the node has taught it otherwise (9 slots x 64). |
 | `FACTORY_FLUID_BIN_CAPACITY` | `1000` | Assumed fluid capacity, in mB. |
@@ -65,8 +68,11 @@ edited by hand, since that is what authenticates the fetch).
 
 ## The admin CLI
 
-The CLI opens the SQLite file directly, so it needs no API key and works while the
-server is running (WAL mode lets readers in alongside the writer).
+The CLI opens the SQLite file directly and makes no HTTP requests, so it works while
+the server is running (WAL mode lets readers in alongside the writer). It reads
+`.env` through the same settings object as the server, though, so `FACTORY_API_KEY`
+and `FACTORY_PUBLIC_URL` still have to be present and valid there; the values are not
+used.
 
 ```sh
 uv run python -m app.cli bins                  # every bin, its address, contents, state
@@ -86,6 +92,9 @@ flagged and an audit is on its way. A row with reason `snapshot` or `audit` whos
 `expected` and `actual` differ means the ledger was wrong about a bin and has now been
 told what is really in it. Lots of those on the same bin mean something outside the
 system is touching that address, usually a player with a transmitter set by hand.
+The other two reasons are `audit-unsettled`, a report that arrived while a reservation
+was open on the bin (or against a retired bin) and was recorded but not applied, and
+`fluid-mix`, a fluid bin found holding two fluids at once, which quarantines it.
 
 ## Backups
 
@@ -102,8 +111,11 @@ backup without the key is still readable; a key without the database is not usef
 ## Upgrades
 
 - Changing the API (routes, field names, meanings) means bumping `PROTOCOL_VERSION` in
-  `app/config.py` and `M.PROTOCOL` in `lua/factory.lua`, adding a `meta` migration if
-  the schema changed, and restarting. Old nodes get a 400 at `hello` telling them to
+  `app/config.py` and `M.PROTOCOL` in `lua/factory.lua`, editing `SCHEMA` in
+  `app/db.py` if the schema changed, and restarting. There is no migration runner:
+  `init_db` only runs `CREATE ... IF NOT EXISTS` and records `schema_version = '1'`
+  in `meta`, so a column added to an existing table has to be added to the old
+  database by hand (or the file replaced). Old nodes get a 400 at `hello` telling them to
   re-fetch, and `bootstrap.lua` re-fetches on the next boot, so the fleet catches up at
   the next reboot. Nodes that are mid-transfer keep working, because their `done` only
   carries fields that existed before.
@@ -138,11 +150,12 @@ items.
   It does not identify individual nodes; any holder can call any endpoint, including
   `/api/bins`. Treat it as one credential for the whole fleet.
 - The key is compared in constant time and is never logged by the server or the library.
-  It is stored in `.env` on the server and in `startup.lua` on each computer.
-- `GET /health` and the interactive `/docs` are unauthenticated. They expose the API
-  shape and the version, no data. If you do not want `/docs`, run uvicorn with
-  `--no-docs` equivalent by setting `docs_url=None` on the app, or block the path at
-  the proxy.
+  It is stored in `.env` on the server, and on each computer in `startup.lua` and in
+  the `factory.lua` that boot fetched.
+- `GET /health` and FastAPI's docs routes (`/docs`, `/redoc`, `/openapi.json`) are
+  unauthenticated. They expose the API shape and the version, no data. If you do not
+  want them, pass `docs_url=None` (and `redoc_url=None`, `openapi_url=None`) to
+  `FastAPI(...)` in `create_app` in `app/server.py`, or block the paths at the proxy.
 - Anyone who can reach the API can fill your bins, reserve your stock, or take items
   out through endpoints that hand out addresses. Keep it on the LAN.
 - Bin addresses are random (about 81 bits) and carry no structure, so learning one says
