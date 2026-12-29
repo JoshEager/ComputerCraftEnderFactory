@@ -91,7 +91,13 @@ CREATE TABLE IF NOT EXISTS audits (
 def connect(path: Path) -> sqlite3.Connection:
     """Open a connection. Caller closes it (the server's `get_conn` dependency does)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
+    # check_same_thread=False: FastAPI runs the get_conn dependency, the endpoint and
+    # the dependency's finalizer as three separate threadpool jobs, so sqlite3's
+    # default thread affinity rejects the connection on use. Each request owns its
+    # connection and only one thread touches it at a time, so this is safe.
+    conn = sqlite3.connect(
+        str(path), timeout=10.0, isolation_level=None, check_same_thread=False
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")

@@ -96,30 +96,6 @@ The other two reasons are `audit-unsettled`, a report that arrived while a reser
 was open on the bin (or against a retired bin) and was recorded but not applied, and
 `fluid-mix`, a fluid bin found holding two fluids at once, which quarantines it.
 
-## The web UI
-
-`app/ui` is a small Flask front end over the same GET endpoints the CLI reads, for when
-a browser is handier than a terminal. One command runs both halves:
-
-```sh
-uv run python -m app.ui          # API on 127.0.0.1:8000, UI on 127.0.0.1:8001
-```
-
-The launcher starts the FastAPI server in a background thread (unless `GET /health`
-already answers on `FACTORY_HOST:FACTORY_PORT`, in which case it leaves the running
-server alone) and then serves the UI in the foreground; Ctrl-C stops both. Point it at a
-server somewhere else with `FACTORY_UI_BACKEND_URL`.
-
-Open the UI and paste the server's `FACTORY_API_KEY`. The UI has no password of its own:
-the key a visitor types is checked with a throwaway authenticated GET, kept in the
-signed, httpOnly session cookie, and sent as `X-API-Key` on every page's requests. It
-never appears in page source. Every view is a GET (stock lookup plus the bins, nodes,
-transfers and audits lists) and the list pages re-fetch themselves every five seconds,
-so the UI cannot change the ledger or the database. `FACTORY_UI_SECRET` sets the
-cookie-signing key; unset, a random one is generated per process, which signs everyone
-out when the UI restarts. `FACTORY_UI_HOST` and `FACTORY_UI_PORT` are where it listens
-(loopback by default: it holds a session cookie, so expose it behind TLS or not at all).
-
 ## Backups
 
 Everything the server knows is in the one SQLite file (`FACTORY_DB_PATH`, default
