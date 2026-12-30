@@ -33,6 +33,66 @@ terminates TLS. Do not expose it to the internet as plain HTTP.
 `scripts/factory.service` is a systemd unit you can adapt: it runs `uv run python -m
 app` from the repo directory, reads `.env` from there, and restarts on failure.
 
+## Docker
+
+`Dockerfile` builds the server on `python3.12-slim` with the exact versions in
+`uv.lock`, and `compose.yaml` runs it behind a Tailscale sidecar: two containers, one
+`tailscale/tailscale` that joins the tailnet, and the factory sharing that container's
+network namespace. Nothing is published on the host, so the server is reachable only
+over the tailnet.
+
+```sh
+cp .env.example .env    # set FACTORY_API_KEY, FACTORY_PUBLIC_URL and TS_AUTH_KEY
+docker compose up -d --build
+docker compose logs -f
+docker compose ps       # health is /health, no API key needed
+```
+
+`FACTORY_PUBLIC_URL` is the one setting the sidecar changes on your side: it has to be
+the address a ComputerCraft computer dials, which is now the tailscale machine name
+(`http://factory:8000`, if the Minecraft host resolves MagicDNS), its full name
+(`http://factory.<tailnet>.ts.net:8000`), or its `100.x` address. The Minecraft server
+has to be on the tailnet (or able to route to it) either way. `docker compose logs
+tailscale` prints the assigned address on first start.
+
+How the two services fit together:
+
+- `tailscale` logs in with `TS_AUTHKEY` taken from `TS_AUTH_KEY` in `.env`, takes the
+tailnet name `TS_HOSTNAME=factory`, and runs with `TS_USERSPACE=false` and
+  `/dev/net/tun`, so it makes a real tun interface. Incoming connections to the node
+  land on `127.0.0.1:8000` in the shared namespace, where the factory listens.
+- Its state (`/var/lib/tailscale`, the node identity and WireGuard keys) is on the
+  `tailscale-state` volume. That is what keeps the node the same machine, and its
+  `100.x` address stable, across `docker compose up`, image rebuilds and
+  restarts. `TS_AUTH_KEY` is only spent on the first login against an empty volume;
+  after that tailscaled starts from the stored identity and ignores it.
+- `factory` has `network_mode: service:tailscale` and no `ports`. It overrides
+  `FACTORY_HOST=0.0.0.0` and `FACTORY_DB_PATH=/data/factory.sqlite3` from `.env`,
+  because a `.env` copied from `.env.example` carries host-oriented values. The
+  database is on the `factory-data` volume, and the server runs as an unprivileged
+  user (uid 10001) that owns it. The image keeps no state outside `/data`.
+- If you also want a LAN listener, add `ports: ["8000:8000"]` to the `tailscale`
+  service (not to `factory`: it has no network namespace of its own).
+
+The `.lua` files are copied into the image at `/app/lua` (`FACTORY_LUA_DIR`), so a new
+node program means a rebuild. The admin CLI is run inside the factory container, which
+needs no tailnet connection:
+
+```sh
+docker compose exec factory python -m app.cli bins
+docker compose exec factory python -m app.cli audits --limit 50
+```
+
+Both volumes survive rebuilds and `docker compose down`. `docker compose down -v`
+deletes them, the ledger included; back the database up first as described below, with
+`docker compose exec factory python -c "import sqlite3; sqlite3.connect('/data/factory.sqlite3').execute(\"VACUUM INTO '/data/backup.sqlite3'\")"`
+followed by `docker compose cp factory:/data/backup.sqlite3 backup/`.
+
+Two sidecar caveats. The factory's network namespace belongs to the `tailscale`
+container, so recreating that container (an image pull, a compose edit) drops the
+factory's network until compose recreates both, which `docker compose up -d` does. And
+the auth key has to be reusable, since a new or restored state volume logs in again.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -47,7 +107,7 @@ app` from the repo directory, reads `.env` from there, and restarts on failure.
 | `FACTORY_ITEM_BIN_CAPACITY` | `576` | Assumed item capacity of a fresh bin, before the node has taught it otherwise (9 slots x 64). |
 | `FACTORY_FLUID_BIN_CAPACITY` | `1000` | Assumed fluid capacity, in mB. |
 | `FACTORY_AUDIT_RECLAIM_AFTER` | `300` | Seconds before an audit handed to a silent node is offered again. |
-| `FACTORY_HOST`, `FACTORY_PORT` | `127.0.0.1`, `8000` | Where `python -m app` listens. |
+| `FACTORY_HOST`, `FACTORY_PORT` | `127.0.0.1`, `8000` | Where `python -m app` listens. The Docker image defaults `FACTORY_HOST` to `0.0.0.0`. |
 
 Change `FACTORY_NULL_PASSWORD` only if the address is already in use in your world;
 after changing it, reboot the computers so they learn the new one from `hello`. Bins

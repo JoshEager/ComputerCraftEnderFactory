@@ -34,6 +34,14 @@ cp .env.example .env
 uv run python -m app            # serves on 127.0.0.1:8000 by default
 ```
 
+Or with Docker, once `.env` is filled in (it also needs `TS_AUTH_KEY`, a Tailscale auth
+key, since compose puts the server behind a Tailscale sidecar and publishes nothing on
+the host; see `docs/operations.md`):
+
+```sh
+docker compose up -d --build    # server on the tailnet as http://factory:8000
+```
+
 The API key is the only secret. Every `/api/` request and the download of `factory.lua`
 carries it as `X-API-Key`; only `GET /health` and FastAPI's own docs pages do not.
 
@@ -73,6 +81,7 @@ uv run python -m app.cli audits     # corrections, including after a node died m
 | `app/cli.py` | Admin CLI that reads the database directly. |
 | `.env.example` | Every setting, with the two required ones and their defaults. |
 | `scripts/factory.service` | A systemd unit to adapt for running the server as a service. |
+| `Dockerfile`, `compose.yaml` | Container image, and a compose file that runs it behind a Tailscale sidecar with `.env` and volumes for the database and the tailscale state. |
 | `tests/` | pytest suite, including `tests/test_lua.py`, which runs the Lua library against the real server. |
 | `docs/architecture.md` | How the ledger, reservations, the null address and audits fit together. |
 | `docs/protocol.md` | HTTP API and Lua library reference. |

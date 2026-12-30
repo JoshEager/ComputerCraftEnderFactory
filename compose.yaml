@@ -1,0 +1,59 @@
+services:
+  factory:
+    build: .
+    image: computercraft-ender-factory
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # .env is written for running the server on the host, where FACTORY_HOST=127.0.0.1
+      # and the database sits next to the repo. Inside the container both differ: the
+      # server must bind 0.0.0.0 for the tailnet (or anything else) to reach it, and the
+      # database lives on the volume. Values here win over env_file.
+      FACTORY_HOST: 0.0.0.0
+      FACTORY_PORT: 8000
+      FACTORY_DB_PATH: /data/factory.sqlite3
+      # .env is handed to this container whole, so blank the key that is the tailscale
+      # sidecar's business, not the server's. environment wins over env_file.
+      TS_AUTH_KEY: ""
+    # The factory has no network of its own: it shares the tailscale container's, so the
+    # only way in is over the tailnet, at http://<tailnet name or 100.x address>:8000.
+    # There is no published host port for the same reason. To keep a LAN listener as
+    # well, add `ports: ["8000:8000"]` to the tailscale service.
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    volumes:
+      # The SQLite database. Survives rebuilds and `docker compose down`.
+      - factory-data:/data
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    restart: unless-stopped
+    environment:
+      # Compose substitutes TS_AUTH_KEY from .env (env_file is the factory's only).
+      # The key is spent on the first login: once the state volume holds a node
+      # identity, tailscaled starts from it and ignores the key.
+      TS_AUTHKEY: ${TS_AUTH_KEY:?TS_AUTH_KEY is not set in .env}
+      # Tailnet machine name, so nodes can dial http://factory:8000 if MagicDNS reaches
+      # them, or http://factory.<tailnet>.ts.net:8000.
+      TS_HOSTNAME: factory
+      # Kernel networking, not the image's userspace default: tailscaled creates a tun
+      # interface in the shared namespace, so incoming tailnet connections reach
+      # 127.0.0.1:8000 where the factory listens. Userspace mode only proxies
+      # outgoing traffic and would need `tailscale serve` to let anything in.
+      TS_USERSPACE: "false"
+      TS_STATE_DIR: /var/lib/tailscale
+    volumes:
+      # Node identity (the 100.x address) and WireGuard keys. Without it every rebuild
+      # is a new machine on the tailnet and the address nodes dial changes.
+      - tailscale-state:/var/lib/tailscale
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      # Kernel networking (TS_USERSPACE=false) needs a real tun device.
+      - /dev/net/tun:/dev/net/tun
+
+volumes:
+  factory-data:
+  tailscale-state:
